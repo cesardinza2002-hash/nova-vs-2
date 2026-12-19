@@ -122,8 +122,9 @@ function homeLayout(d: HomeData, clock: string, cb: { xPosition: number; width: 
     containerTotalNum: 6,
     textObject: [
       { containerID: ID.statusL, containerName: 'status-left', xPosition: 0, yPosition: 0, width: 200, height: 33, paddingLength: 2, content: statusLeft(d.agenda.unread), isEventCapture: 0 },
-      // Invisible input catcher: empty, so nothing on screen moves when you swipe.
-      { containerID: ID.input, containerName: 'input', xPosition: 204, yPosition: 0, width: 24, height: 33, paddingLength: 0, content: '', isEventCapture: 1 },
+      // Invisible input catcher: a 2-px-wide, one-line box in the empty gap of the top bar, so the
+      // glasses' scroll indicator has nowhere visible to appear. One line tall so every swipe is reported.
+      { containerID: ID.input, containerName: 'input', xPosition: 295, yPosition: 2, width: 2, height: 28, paddingLength: 0, content: ' ', isEventCapture: 1 },
       { containerID: ID.statusR, containerName: 'status-right', xPosition: cb.xPosition, yPosition: 0, width: cb.width, height: 33, paddingLength: 2, content: clock, isEventCapture: 0 },
       { containerID: ID.calendar, containerName: 'calendar', xPosition: 0, yPosition: 36, width: 292, height: 252, ...ring(d.focus === 'calendar'), content: calendarText(d.agenda), isEventCapture: 0 },
       { containerID: ID.todo, containerName: 'todo', xPosition: 300, yPosition: 36, width: 276, height: 118, ...ring(d.focus === 'todo'), content: todoText(d.todos, d.nextReminder), isEventCapture: 0 },
