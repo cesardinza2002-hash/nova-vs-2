@@ -1,0 +1,23 @@
+{
+  "name": "nova-g2",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "pack": "npm run build && evenhub pack app.json dist -o nova.ehpk",
+    "qr": "evenhub qr"
+  },
+  "dependencies": {
+    "@evenrealities/even_hub_sdk": "^0.0.16",
+    "@evenrealities/pretext": "^0.1.4"
+  },
+  "devDependencies": {
+    "@evenrealities/evenhub-cli": "^0.3.1",
+    "@evenrealities/evenhub-simulator": "^0.9.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  },
+  "private": true,
+  "type": "module"
+}

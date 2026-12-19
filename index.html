@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NOVA</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #0b0e0d; color: #dfe7e3; }
+    main { max-width: 560px; margin: 0 auto; padding: 24px 18px 48px; display: flex; flex-direction: column; gap: 22px; }
+    h1 { margin: 0; font-size: 32px; color: #fff; letter-spacing: -.01em; }
+    h2 { margin: 0 0 8px; font-size: 18px; color: #fff; }
+    p { margin: 0; }
+    .muted { color: #a9bab2; font-size: 14px; }
+    section { background: #141a17; border: 1px solid #24312b; border-radius: 14px; padding: 16px; }
+    form { display: flex; gap: 8px; margin-top: 10px; }
+    input { flex: 1; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; border: 1px solid #33433b; background: #0b0e0d; color: #fff; font: inherit; }
+    button { min-height: 44px; padding: 0 16px; border-radius: 10px; border: 0; background: #5cf59b; color: #06110b; font: 600 15px system-ui, sans-serif; cursor: pointer; }
+    ul { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+    li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 6px 6px 12px; border: 1px solid #24312b; border-radius: 10px; }
+    li button { background: transparent; color: #9fe8bd; border: 1px solid #2f5a43; min-height: 36px; }
+    .help { margin-top: 10px; font-size: 14px; color: #a9bab2; }
+    .help ol { margin: 6px 0 0; padding-left: 20px; }
+    a { color: #9fe8bd; }
+    code { font-size: 13px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>NOVA</h1>
+      <p class="muted" id="log">Starting…</p>
+      <p class="muted" id="status"></p>
+    </header>
+
+    <section aria-labelledby="todo-h">
+      <h2 id="todo-h">To-do</h2>
+      <p class="muted">Shows in the To-do widget on your glasses.</p>
+      <ul id="todos"></ul>
+      <form id="todoForm">
+        <label for="todoInput" class="muted" style="position:absolute;left:-9999px">New to-do</label>
+        <input id="todoInput" placeholder="Add a to-do" autocomplete="off">
+        <button type="submit">Add</button>
+      </form>
+    </section>
+
+    <section aria-labelledby="cal-h">
+      <h2 id="cal-h">Calendar</h2>
+      <p class="muted">Paste the link to your calendar script (see the steps below).</p>
+      <form id="calForm">
+        <label for="calendarUrl" class="muted" style="position:absolute;left:-9999px">Calendar link</label>
+        <input id="calendarUrl" placeholder="https://script.google.com/macros/s/…/exec?key=…" autocomplete="off">
+        <button type="submit">Save</button>
+      </form>
+      <div class="help">
+        One-time setup, about 3 minutes:
+        <ol>
+          <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> and create a new project.</li>
+          <li>Paste in the code from <code>apps-script/Code.gs</code> and change <code>SECRET</code> to any long password.</li>
+          <li>Deploy → New deployment → Web app. Execute as: Me. Who has access: Anyone.</li>
+          <li>Copy the web app link, add <code>?key=</code> and your password to the end, and paste it above.</li>
+        </ol>
+      </div>
+    </section>
+
+    <section aria-labelledby="ctl-h">
+      <h2 id="ctl-h">On the glasses</h2>
+      <p class="muted">Hold the temple or ring: menu. Swipe: move. Tap: open. Double-tap: back to Home.</p>
+    </section>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
