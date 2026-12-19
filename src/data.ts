@@ -39,19 +39,31 @@ export async function getWeather(coords?: { latitude: number; longitude: number 
   }
 }
 
+export let agendaError = '';
+
 export async function getAgenda(calendarUrl: string): Promise<Agenda | null> {
+  agendaError = '';
   if (!calendarUrl) return null;
   try {
     const r = await fetch(calendarUrl, { redirect: 'follow' });
-    if (!r.ok) return null;
-    const j = await r.json();
-    if (!Array.isArray(j.today)) return null;
+    if (!r.ok) { agendaError = `Google answered ${r.status}. Check the link is the /exec one.`; return null; }
+    const text = await r.text();
+    let j: any;
+    try { j = JSON.parse(text); } catch {
+      agendaError = /sign ?in|accounts\.google/i.test(text)
+        ? 'Google asked to sign in: set "Who has access" to Anyone and deploy again.'
+        : 'Google sent a page, not calendar data. Make a new deployment as a Web app.';
+      return null;
+    }
+    if (j.error === 'wrong key') { agendaError = 'Password does not match line 5 of the script (after key=).'; return null; }
+    if (!Array.isArray(j.today)) { agendaError = 'The script is not the NOVA code. Paste it in, save, then New deployment.'; return null; }
     return {
       today: j.today.map((e: AgendaItem) => ({ time: String(e.time), title: String(e.title) })),
       tomorrow: String(j.tomorrow ?? ''),
       unread: typeof j.unread === 'number' ? j.unread : null,
     };
-  } catch {
+  } catch (e) {
+    agendaError = 'Could not reach Google (' + (e instanceof Error ? e.message : String(e)) + ').';
     return null;
   }
 }

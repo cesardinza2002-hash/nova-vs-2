@@ -1,6 +1,6 @@
 import { waitForEvenAppBridge, OsEventTypeList, AppLocationAccuracy, StartUpPageCreateResult } from '@evenrealities/even_hub_sdk';
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk';
-import { DEFAULT_SETTINGS, getAgenda, getWeather, sampleAgenda } from './data';
+import { DEFAULT_SETTINGS, agendaError, getAgenda, getWeather, sampleAgenda } from './data';
 import type { Agenda, Settings, Weather } from './data';
 import { homePage, menuPage, menuInfo, placeholderPage, clockText, PAGES, ID } from './glasses';
 import type { PageName } from './glasses';
@@ -94,7 +94,7 @@ async function refresh() {
   const [weather, agenda] = await Promise.all([getWeather(coords), getAgenda(state.settings.calendarUrl)]);
   if (weather) state.weather = weather;
   state.agenda = agenda ?? (state.settings.calendarUrl ? { ...sampleAgenda(), today: [{ time: '', title: 'Calendar link not working' }, { time: '', title: 'Check it on the phone.' }] } : sampleAgenda());
-  setStatus(`Weather: ${weather ? clockText(new Date(), weather).split('  ').slice(2).join(' ') : 'unavailable'} · Calendar: ${agenda ? agenda.today.length + ' events' : state.settings.calendarUrl ? 'link not working' : 'not connected'}`);
+  setStatus(`Weather: ${weather ? clockText(new Date(), weather).split('  ').slice(2).join(' ') : 'unavailable'} · Calendar: ${agenda ? agenda.today.length + ' events' : state.settings.calendarUrl ? 'link not working. ' + agendaError : 'not connected'}`);
   if (state.screen.kind === 'home') await show(state.screen);
 }
 
