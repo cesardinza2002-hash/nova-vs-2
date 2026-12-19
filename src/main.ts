@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS, newId, agendaError, getAgenda, getWeather, sampleAgen
 import type { Agenda, Reminder, Settings, Weather } from './data';
 import { homePage, calendarPage, todoPage, HOME_FOCUS, menuPage, menuInfo, placeholderPage, clockText, clockBox, PAGES, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, homeMusicText, CONTROLS, HOME_ART, BIG_ART } from './glasses';
 import type { PageName, NotesItem, MusicState, HomeFocus } from './glasses';
-import { useAuth, startLogin, finishLogin, nowPlaying, control, coverBytes, spotifyError, REDIRECT } from './spotify';
+import { useAuth, startLogin, finishLogin, nowPlaying, estimate, isSlowedDown, control, coverBytes, spotifyError, REDIRECT } from './spotify';
 import type { Control } from './spotify';
 
 type Screen =
@@ -100,6 +100,17 @@ async function pollMusic(force = false) {
   } finally {
     musicBusy = false;
   }
+}
+
+// Between Spotify checks, move the progress forward locally (no request to Spotify).
+async function localMusicTick() {
+  if (!bridge || !state.music.np) return;
+  const np = estimate();
+  if (!np) return;
+  state.music = { ...state.music, np };
+  if (np.isPlaying && np.progressMs >= np.durationMs && !isSlowedDown()) { pollMusic(true); return; }
+  if (state.screen.kind === 'music') await bridge.textContainerUpgrade({ containerID: ID.player, containerName: 'player', content: playerText(state.music) } as never);
+  else if (state.screen.kind === 'home') await bridge.textContainerUpgrade({ containerID: ID.music, containerName: 'music', content: homeMusicText(state.music) } as never);
 }
 
 async function runControl(c: Control) {
@@ -365,7 +376,7 @@ function renderMusicStatus() {
   if (!el) return;
   const m = state.music;
   el.textContent = !state.settings.spotifyRefresh ? 'Not connected.'
-    : m.np ? `Connected · ${m.np.isPlaying ? 'Playing' : 'Paused'}: ${m.np.title} — ${m.np.artist}`
+    : m.np ? `Connected · ${m.np.isPlaying ? 'Playing' : 'Paused'}: ${m.np.title} — ${m.np.artist}${m.error ? ' · ' + m.error : ''}`
     : `Connected · ${m.error || 'nothing playing right now'}`;
   $('spotifyDisconnect').hidden = !state.settings.spotifyRefresh;
 }
@@ -487,9 +498,15 @@ async function main() {
   refresh();
   checkReminders();
   pollMusic(true);
-  // Music: every 3 s on the Music page, every 15 s on Home.
+  // Music: ask Spotify every 10 s on the Music page and every 60 s on Home
+  // (it only allows personal apps a few requests); in between, tick the progress locally.
   let n = 0;
-  setInterval(() => { n++; if (state.screen.kind === 'music' || n % 5 === 0) pollMusic(); }, 3000);
+  setInterval(() => {
+    n++;
+    const k = state.screen.kind;
+    if ((k === 'music' && n % 5 === 0) || n % 30 === 0) pollMusic();
+    else if (k === 'music' || (k === 'home' && n % 5 === 0)) localMusicTick();
+  }, 2000);
   // Clock: update at the start of every minute. Data: every 10 minutes.
   setTimeout(() => { tickClock(); setInterval(tickClock, 60_000); }, (60 - new Date().getSeconds()) * 1000);
   setInterval(refresh, 10 * 60_000);

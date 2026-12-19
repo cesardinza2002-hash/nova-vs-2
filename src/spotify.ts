@@ -84,8 +84,24 @@ async function token(): Promise<string> {
   return access.token;
 }
 
+// Spotify allows personal apps only a small number of requests. When it says "slow down"
+// (error 429), stop asking until it allows us again, and wait longer each time.
+let pausedUntil = 0;
+let backoffSec = 60;
+const slowMsg = () => `Spotify asked NOVA to slow down. Trying again in ${Math.max(1, Math.ceil((pausedUntil - Date.now()) / 60000))} min.`;
+export const isSlowedDown = () => Date.now() < pausedUntil;
+
 async function api(path: string, method = 'GET'): Promise<any> {
+  if (isSlowedDown()) throw new Error(slowMsg());
   const r = await fetch(API + path, { method, headers: { Authorization: `Bearer ${await token()}` } });
+  if (r.status === 429) {
+    const ra = Number(r.headers.get('Retry-After'));
+    const secs = ra > 0 ? ra : backoffSec;
+    backoffSec = Math.min(backoffSec * 2, 30 * 60);
+    pausedUntil = Date.now() + secs * 1000;
+    throw new Error(slowMsg());
+  }
+  backoffSec = 60;
   if (r.status === 204) return null;
   if (r.status === 403) throw new Error('Spotify Premium is needed to control music.');
   if (r.status === 404 && method !== 'GET') throw new Error('Open Spotify on your phone and play something first.');
@@ -109,7 +125,24 @@ async function contextName(ctx: any, item: any): Promise<string> {
 }
 
 let lastQueue = { id: '', next: '' };
+let last: { np: NowPlaying | null; at: number } = { np: null, at: 0 };
+
+// The song keeps playing between checks, so move the progress bar forward on our own.
+export function estimate(): NowPlaying | null {
+  const np = last.np;
+  if (!np) return null;
+  if (!np.isPlaying) return np;
+  return { ...np, progressMs: Math.min(np.durationMs, np.progressMs + (Date.now() - last.at)) };
+}
+
 export async function nowPlaying(): Promise<NowPlaying | null> {
+  const np = await fetchNowPlaying();
+  if (np) last = { np, at: Date.now() };
+  else if (!isSlowedDown()) last = { np: null, at: Date.now() };
+  return np ?? (isSlowedDown() ? estimate() : null);
+}
+
+async function fetchNowPlaying(): Promise<NowPlaying | null> {
   spotifyError = '';
   try {
     const p = await api('/me/player?additional_types=episode');
