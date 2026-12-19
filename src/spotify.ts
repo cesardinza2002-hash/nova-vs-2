@@ -1,0 +1,180 @@
+// Spotify, using the Web API with PKCE sign-in (no server and no secret needed).
+// You create a free "app" at developer.spotify.com and paste its Client ID into NOVA.
+// Controlling playback needs Spotify Premium.
+
+const AUTH = 'https://accounts.spotify.com';
+const API = 'https://api.spotify.com/v1';
+const SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing';
+export const REDIRECT = location.origin + location.pathname;
+
+export type NowPlaying = {
+  isPlaying: boolean;
+  title: string;
+  artist: string;
+  context: string; // playlist or album name
+  progressMs: number;
+  durationMs: number;
+  volume: number | null;
+  device: string;
+  coverUrl: string;
+  upNext: string;
+};
+
+export type SpotifyAuth = { clientId: string; refreshToken: string };
+
+let access = { token: '', expires: 0 };
+let onNewRefresh: (rt: string) => void = () => {};
+let auth: SpotifyAuth = { clientId: '', refreshToken: '' };
+export let spotifyError = '';
+
+export function useAuth(a: SpotifyAuth, saveRefresh: (rt: string) => void) {
+  if (a.refreshToken !== auth.refreshToken || a.clientId !== auth.clientId) access = { token: '', expires: 0 };
+  auth = a;
+  onNewRefresh = saveRefresh;
+}
+
+const b64url = (buf: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+// Step 1: send the person to Spotify to sign in.
+export async function startLogin(clientId: string) {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)).buffer);
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  localStorage.setItem('nova.spotify.pkce', JSON.stringify({ verifier, clientId }));
+  const q = new URLSearchParams({ client_id: clientId, response_type: 'code', redirect_uri: REDIRECT, scope: SCOPES, code_challenge_method: 'S256', code_challenge: challenge });
+  location.href = `${AUTH}/authorize?${q}`;
+}
+
+// Step 2: Spotify sends them back with ?code=… ; trade it for tokens.
+export async function finishLogin(): Promise<SpotifyAuth | { error: string } | null> {
+  const params = new URLSearchParams(location.search);
+  const code = params.get('code');
+  const err = params.get('error');
+  if (!code && !err) return null;
+  history.replaceState(null, '', REDIRECT);
+  if (err) return { error: err === 'access_denied' ? 'You tapped Cancel on Spotify.' : `Spotify said: ${err}` };
+  const saved = JSON.parse(localStorage.getItem('nova.spotify.pkce') || 'null');
+  localStorage.removeItem('nova.spotify.pkce');
+  if (!saved) return { error: 'Sign-in started somewhere else. Tap Connect again.' };
+  const r = await fetch(`${AUTH}/api/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', code: code ?? '', redirect_uri: REDIRECT, client_id: saved.clientId, code_verifier: saved.verifier }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.refresh_token) return { error: `Spotify sign-in failed (${j.error_description || j.error || r.status}).` };
+  access = { token: j.access_token, expires: Date.now() + (j.expires_in - 60) * 1000 };
+  return { clientId: saved.clientId, refreshToken: j.refresh_token };
+}
+
+async function token(): Promise<string> {
+  if (access.token && Date.now() < access.expires) return access.token;
+  if (!auth.clientId || !auth.refreshToken) throw new Error('not connected');
+  const r = await fetch(`${AUTH}/api/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: auth.refreshToken, client_id: auth.clientId }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error(j.error === 'invalid_grant' ? 'Spotify sign-in expired. Tap Connect again.' : `Spotify token error (${j.error || r.status})`);
+  access = { token: j.access_token, expires: Date.now() + (j.expires_in - 60) * 1000 };
+  if (j.refresh_token && j.refresh_token !== auth.refreshToken) {
+    auth = { ...auth, refreshToken: j.refresh_token };
+    onNewRefresh(j.refresh_token);
+  }
+  return access.token;
+}
+
+async function api(path: string, method = 'GET'): Promise<any> {
+  const r = await fetch(API + path, { method, headers: { Authorization: `Bearer ${await token()}` } });
+  if (r.status === 204) return null;
+  if (r.status === 403) throw new Error('Spotify Premium is needed to control music.');
+  if (r.status === 404 && method !== 'GET') throw new Error('Open Spotify on your phone and play something first.');
+  if (!r.ok) throw new Error(`Spotify error ${r.status}`);
+  return r.headers.get('content-type')?.includes('json') ? r.json() : null;
+}
+
+const contextNames = new Map<string, string>();
+async function contextName(ctx: any, item: any): Promise<string> {
+  if (!ctx?.uri) return item?.album?.name ?? '';
+  if (contextNames.has(ctx.uri)) return contextNames.get(ctx.uri)!;
+  let name = '';
+  try {
+    if (ctx.type === 'album') name = item?.album?.name ?? '';
+    else if (ctx.type === 'playlist') name = (await api(`/playlists/${ctx.uri.split(':').pop()}?fields=name`))?.name ?? '';
+    else if (ctx.type === 'artist') name = item?.artists?.[0]?.name ?? '';
+  } catch { /* some Spotify-made playlists can't be read by personal apps */ }
+  name = name || item?.album?.name || '';
+  contextNames.set(ctx.uri, name);
+  return name;
+}
+
+let lastQueue = { id: '', next: '' };
+export async function nowPlaying(): Promise<NowPlaying | null> {
+  spotifyError = '';
+  try {
+    const p = await api('/me/player?additional_types=episode');
+    if (!p || !p.item) return null;
+    const it = p.item;
+    const artist = it.artists ? it.artists.map((a: any) => a.name).join(', ') : it.show?.name ?? '';
+    const images = it.album?.images ?? it.images ?? [];
+    const cover = images.find((i: any) => i.width && i.width <= 320) ?? images[0];
+    if (lastQueue.id !== it.id) {
+      lastQueue = { id: it.id, next: '' };
+      try {
+        const q = await api('/me/player/queue');
+        const n = q?.queue?.[0];
+        if (n) lastQueue.next = `${n.name}${n.artists ? ' · ' + n.artists[0].name : ''}`;
+      } catch { /* queue is optional */ }
+    }
+    return {
+      isPlaying: !!p.is_playing,
+      title: it.name ?? '',
+      artist,
+      context: await contextName(p.context, it),
+      progressMs: p.progress_ms ?? 0,
+      durationMs: it.duration_ms ?? 0,
+      volume: p.device?.volume_percent ?? null,
+      device: p.device?.name ?? '',
+      coverUrl: cover?.url ?? '',
+      upNext: lastQueue.next,
+    };
+  } catch (e) {
+    spotifyError = e instanceof Error ? e.message : String(e);
+    return null;
+  }
+}
+
+export type Control = 'toggle' | 'next' | 'prev' | 'volUp' | 'volDown';
+export async function control(c: Control, np: NowPlaying | null): Promise<string> {
+  try {
+    if (c === 'toggle') await api(np?.isPlaying ? '/me/player/pause' : '/me/player/play', 'PUT');
+    if (c === 'next') { await api('/me/player/next', 'POST'); lastQueue.id = ''; }
+    if (c === 'prev') { await api('/me/player/previous', 'POST'); lastQueue.id = ''; }
+    if (c === 'volUp' || c === 'volDown') {
+      const v = Math.max(0, Math.min(100, (np?.volume ?? 50) + (c === 'volUp' ? 10 : -10)));
+      await api(`/me/player/volume?volume_percent=${v}`, 'PUT');
+    }
+    return '';
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+// Turn the album cover into a small high-contrast PNG for the green display.
+export async function coverBytes(url: string, size: number): Promise<number[] | null> {
+  try {
+    const blob = await (await fetch(url)).blob();
+    const img = await createImageBitmap(blob);
+    const c = document.createElement('canvas');
+    c.width = size; c.height = size;
+    const g = c.getContext('2d')!;
+    g.filter = 'grayscale(1) contrast(1.3)';
+    g.drawImage(img, 0, 0, size, size);
+    const png: Blob = await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('png'))), 'image/png'));
+    return Array.from(new Uint8Array(await png.arrayBuffer()));
+  } catch {
+    return null;
+  }
+}
+
+export const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;

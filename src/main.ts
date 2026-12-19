@@ -2,14 +2,17 @@ import { waitForEvenAppBridge, OsEventTypeList, AppLocationAccuracy, StartUpPage
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk';
 import { DEFAULT_SETTINGS, newId, agendaError, getAgenda, getWeather, sampleAgenda } from './data';
 import type { Agenda, Reminder, Settings, Weather } from './data';
-import { homePage, menuPage, menuInfo, placeholderPage, clockText, PAGES, ID, notesItems, notesPage, notePage, reminderPopup, whenText } from './glasses';
-import type { PageName, NotesItem } from './glasses';
+import { homePage, menuPage, menuInfo, placeholderPage, clockText, clockBox, PAGES, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, homeMusicText, CONTROLS, HOME_ART, BIG_ART } from './glasses';
+import type { PageName, NotesItem, MusicState } from './glasses';
+import { useAuth, startLogin, finishLogin, nowPlaying, control, coverBytes, spotifyError, REDIRECT } from './spotify';
+import type { Control } from './spotify';
 
 type Screen =
   | { kind: 'home' }
   | { kind: 'menu'; selected: number }
   | { kind: 'page'; name: PageName }
   | { kind: 'notes' }
+  | { kind: 'music' }
   | { kind: 'note'; item: NotesItem }
   | { kind: 'reminder'; id: string; back: Screen };
 
@@ -19,6 +22,9 @@ const state = {
   settings: { ...DEFAULT_SETTINGS } as Settings,
   weather: null as Weather | null,
   agenda: sampleAgenda() as Agenda,
+  music: { connected: false, np: null, error: '' } as MusicState,
+  clockWidth: 0,
+  art: { url: '', home: null as number[] | null, big: null as number[] | null },
 };
 
 let bridge: EvenAppBridge | null = null;
@@ -49,6 +55,59 @@ async function show(screen: Screen) {
   } else {
     await bridge.rebuildPageContainer(page as never);
   }
+  if (screen.kind === 'home') state.clockWidth = clockBox(clockText(new Date(), state.weather)).width;
+  await sendArt(screen);
+}
+
+// Album cover: converted once per song, sent after each page build.
+async function sendArt(screen: Screen) {
+  const url = state.music.np?.coverUrl;
+  if (!bridge || !url || (screen.kind !== 'home' && screen.kind !== 'music')) return;
+  if (state.art.url !== url) {
+    state.art = { url, home: await coverBytes(url, HOME_ART), big: await coverBytes(url, BIG_ART) };
+  }
+  const isHome = screen.kind === 'home';
+  const data = isHome ? state.art.home : state.art.big;
+  if (!data || state.screen !== screen) return;
+  await bridge.updateImageRawData({ containerID: isHome ? ID.musicArt : ID.bigArt, containerName: isHome ? 'music-art' : 'big-art', imageData: data } as never);
+}
+
+// ---------- music ----------
+let musicBusy = false;
+let controlError = { msg: '', until: 0 };
+async function pollMusic(force = false) {
+  if (!state.music.connected || musicBusy) return;
+  const kind = state.screen.kind;
+  if (!force && kind !== 'music' && kind !== 'home') return;
+  musicBusy = true;
+  try {
+    const before = state.music.np;
+    const np = await nowPlaying();
+    state.music = { connected: true, np, error: spotifyError || (Date.now() < controlError.until ? controlError.msg : '') };
+    renderMusicStatus();
+    const layoutChanged = !!before !== !!np || before?.coverUrl !== np?.coverUrl;
+    if (!bridge) return;
+    if (state.screen.kind === 'music') {
+      if (layoutChanged) await show(state.screen);
+      else await bridge.textContainerUpgrade({ containerID: ID.player, containerName: 'player', content: playerText(state.music) } as never);
+    } else if (state.screen.kind === 'home') {
+      if (layoutChanged) await show(state.screen);
+      else await bridge.textContainerUpgrade({ containerID: ID.music, containerName: 'music', content: homeMusicText(state.music) } as never);
+    }
+  } finally {
+    musicBusy = false;
+  }
+}
+
+async function runControl(c: Control) {
+  const err = await control(c, state.music.np);
+  if (err) {
+    controlError = { msg: err, until: Date.now() + 8000 };
+    state.music.error = err;
+    bridge?.textContainerUpgrade({ containerID: ID.player, containerName: 'player', content: playerText(state.music) } as never);
+    return;
+  }
+  setTimeout(() => pollMusic(true), 350);
 }
 
 function nextReminder(): Reminder | null {
@@ -60,7 +119,8 @@ function nextReminder(): Reminder | null {
 
 function render(screen: Screen): object {
   switch (screen.kind) {
-    case 'home': return homePage({ now: new Date(), weather: state.weather, agenda: state.agenda, todos: state.settings.todos, nextReminder: nextReminder() });
+    case 'home': return homePage({ now: new Date(), weather: state.weather, agenda: state.agenda, todos: state.settings.todos, nextReminder: nextReminder(), music: state.music });
+    case 'music': return musicPage(state.music);
     case 'menu': return menuPage(screen.selected);
     case 'notes': return notesPage(notesItems(state.settings.reminders, state.settings.notes));
     case 'note': return notePage(screen.item);
@@ -105,13 +165,16 @@ async function finishReminder(id: string, snooze: boolean) {
 async function tickClock() {
   await checkReminders();
   if (!bridge || state.screen.kind !== 'home') return;
-  // The clock box moves when its width changes, so rebuild if the text length changes.
-  await show(state.screen);
+  // The clock box moves when its width changes, so only rebuild then.
+  const text = clockText(new Date(), state.weather);
+  if (clockBox(text).width !== state.clockWidth) await show(state.screen);
+  else await bridge.textContainerUpgrade({ containerID: ID.statusR, containerName: 'status-right', content: text } as never);
 }
 
 function open(index: number) {
   const name = PAGES[index] ?? 'HOME';
-  show(name === 'HOME' ? { kind: 'home' } : name === 'NOTES' ? { kind: 'notes' } : { kind: 'page', name });
+  show(name === 'HOME' ? { kind: 'home' } : name === 'NOTES' ? { kind: 'notes' } : name === 'MUSIC' ? { kind: 'music' } : { kind: 'page', name });
+  if (name === 'MUSIC') pollMusic(true);
 }
 
 // A tap arrives with eventType 0, which the bridge may leave out entirely.
@@ -131,7 +194,7 @@ function onEvent(e: any) {
   }
   if (type === OsEventTypeList.LONG_PRESS_EVENT) {
     if (s.kind !== 'menu') {
-      const current = s.kind === 'page' ? PAGES.indexOf(s.name) : s.kind === 'notes' || s.kind === 'note' ? PAGES.indexOf('NOTES') : 0;
+      const current = s.kind === 'page' ? PAGES.indexOf(s.name) : s.kind === 'notes' || s.kind === 'note' ? PAGES.indexOf('NOTES') : s.kind === 'music' ? PAGES.indexOf('MUSIC') : 0;
       show({ kind: 'menu', selected: current });
     }
     return;
@@ -139,6 +202,12 @@ function onEvent(e: any) {
   if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
     if (s.kind === 'note') show({ kind: 'notes' });
     else if (s.kind !== 'home') show({ kind: 'home' });
+    return;
+  }
+  if (s.kind === 'music' && e.listEvent && isTap(type)) {
+    const map: Control[] = ['toggle', 'next', 'prev', 'volUp', 'volDown'];
+    const c = map[e.listEvent.currentSelectItemIndex ?? 0];
+    if (c && CONTROLS.length === map.length) runControl(c);
     return;
   }
   if (s.kind === 'notes' && e.listEvent && isTap(type)) {
@@ -258,8 +327,51 @@ function renderNotes() {
   }
 }
 
+function renderMusicStatus() {
+  const el = $('musicStatus');
+  if (!el) return;
+  const m = state.music;
+  el.textContent = !state.settings.spotifyRefresh ? 'Not connected.'
+    : m.np ? `Connected · ${m.np.isPlaying ? 'Playing' : 'Paused'}: ${m.np.title} — ${m.np.artist}`
+    : `Connected · ${m.error || 'nothing playing right now'}`;
+  $('spotifyDisconnect').hidden = !state.settings.spotifyRefresh;
+}
+
+async function setSpotify(clientId: string, refresh: string) {
+  state.settings.spotifyClientId = clientId;
+  state.settings.spotifyRefresh = refresh;
+  await saveSettings(state.settings);
+  useAuth({ clientId, refreshToken: refresh }, async rt => { state.settings.spotifyRefresh = rt; await saveSettings(state.settings); });
+  state.music = { connected: !!refresh, np: null, error: '' };
+  renderMusicStatus();
+  if (refresh) await pollMusic(true);
+  else redrawIfShowing('home', 'music');
+}
+
 function wirePhoneUi() {
   renderTodos();
+  renderMusicStatus();
+  $('redirectUri').textContent = REDIRECT;
+  const cid = $<HTMLInputElement>('spotifyClientId');
+  cid.value = state.settings.spotifyClientId;
+  $<HTMLFormElement>('spotifyForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const id = cid.value.trim();
+    if (!/^[0-9a-f]{32}$/i.test(id)) { $('musicStatus').textContent = 'That Client ID looks wrong: it should be 32 letters and numbers.'; return; }
+    state.settings.spotifyClientId = id;
+    await saveSettings(state.settings);
+    $('musicStatus').textContent = 'Opening Spotify…';
+    startLogin(id);
+  };
+  $('spotifyDisconnect').onclick = () => setSpotify(state.settings.spotifyClientId, '');
+  $<HTMLFormElement>('codeForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const v = $<HTMLInputElement>('connectCode').value.trim();
+    const m = v.match(/^NOVA1\.([0-9a-f]{32})\.(.+)$/i);
+    if (!m) { $('musicStatus').textContent = 'That connect code is not complete. Copy it again.'; return; }
+    $<HTMLInputElement>('connectCode').value = '';
+    await setSpotify(m[1], m[2]);
+  };
   renderReminders();
   renderNotes();
   $<HTMLFormElement>('reminderForm').onsubmit = async ev => {
@@ -319,12 +431,32 @@ async function main() {
     log('Open this page inside the Even Realities app to use it on your glasses.');
   }
   state.settings = await loadSettings();
+  const login = await finishLogin().catch(e => ({ error: String(e) }));
   wirePhoneUi();
+  if (login && 'error' in login) $('musicStatus').textContent = login.error;
+  else if (login) {
+    if (bridge) await setSpotify(login.clientId, login.refreshToken);
+    else {
+      // Signed in from a normal browser: hand the sign-in over to the Even app with a code.
+      const code = `NOVA1.${login.clientId}.${login.refreshToken}`;
+      $('handoff').hidden = false;
+      $<HTMLTextAreaElement>('handoffCode').value = code;
+      $('musicStatus').textContent = 'Signed in. Copy the code below into NOVA in the Even app.';
+    }
+  }
+  if (state.settings.spotifyRefresh) {
+    useAuth({ clientId: state.settings.spotifyClientId, refreshToken: state.settings.spotifyRefresh }, async rt => { state.settings.spotifyRefresh = rt; await saveSettings(state.settings); });
+    state.music.connected = true;
+  }
   if (!bridge) return;
   bridge.onEvenHubEvent(onEvent);
   await show({ kind: 'home' });
   refresh();
   checkReminders();
+  pollMusic(true);
+  // Music: every 3 s on the Music page, every 15 s on Home.
+  let n = 0;
+  setInterval(() => { n++; if (state.screen.kind === 'music' || n % 5 === 0) pollMusic(); }, 3000);
   // Clock: update at the start of every minute. Data: every 10 minutes.
   setTimeout(() => { tickClock(); setInterval(tickClock, 60_000); }, (60 - new Date().getSeconds()) * 1000);
   setInterval(refresh, 10 * 60_000);

@@ -51,6 +51,35 @@
       </form>
     </section>
 
+    <section aria-labelledby="music-h">
+      <h2 id="music-h">Music (Spotify)</h2>
+      <p class="muted" id="musicStatus" role="status">Not connected.</p>
+      <form id="spotifyForm" class="stack">
+        <label for="spotifyClientId" class="muted">Spotify Client ID</label>
+        <input id="spotifyClientId" placeholder="32 letters and numbers" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="submit">Connect Spotify</button>
+      </form>
+      <button type="button" id="spotifyDisconnect" hidden style="margin-top:8px;background:transparent;color:#9fe8bd;border:1px solid #2f5a43">Disconnect</button>
+      <div id="handoff" hidden class="help">
+        <label for="handoffCode">Your connect code (keep it private):</label>
+        <textarea id="handoffCode" readonly></textarea>
+      </div>
+      <div class="help">
+        One-time setup, about 5 minutes (needs Spotify Premium):
+        <ol>
+          <li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> and log in with your Spotify account.</li>
+          <li>Tap <b>Create app</b>. Name: NOVA. Description: my glasses. Redirect URI: <code id="redirectUri"></code> (tap Add). Tick <b>Web API</b>, accept the terms, Save.</li>
+          <li>Copy the <b>Client ID</b> from the app page, paste it above, and tap Connect Spotify.</li>
+        </ol>
+        If Spotify doesn't come back to this screen, open this page in Safari, connect there, and paste the code it shows here:
+        <form id="codeForm">
+          <label for="connectCode" class="sr">Connect code</label>
+          <input id="connectCode" placeholder="NOVA1.…" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button type="submit">Use code</button>
+        </form>
+      </div>
+    </section>
+
     <section aria-labelledby="rem-h">
       <h2 id="rem-h">Reminders</h2>
       <p class="muted">The next one shows on Home. At the time, it pops up on your glasses while NOVA is open.</p>

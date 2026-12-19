@@ -10,6 +10,8 @@ export type Settings = {
   todos: string[];
   notes: Note[];
   reminders: Reminder[];
+  spotifyClientId: string;
+  spotifyRefresh: string;
 };
 
 export type AgendaItem = { time: string; title: string };
@@ -21,6 +23,8 @@ export const DEFAULT_SETTINGS: Settings = {
   todos: ['Add your to-dos on the phone screen'],
   notes: [],
   reminders: [],
+  spotifyClientId: '',
+  spotifyRefresh: '',
 };
 
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);

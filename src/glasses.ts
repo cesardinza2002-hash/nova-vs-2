@@ -1,6 +1,8 @@
 // Builds the glasses screens (576 x 288 px, 27 px line height, green text, brightness 0-4).
 import { pxTruncate, getTextWidth } from '@evenrealities/pretext';
 import type { Agenda, Weather, Note, Reminder } from './data';
+import type { NowPlaying } from './spotify';
+import { mmss } from './spotify';
 
 export const W = 576;
 export const H = 288;
@@ -9,7 +11,7 @@ const BORDER = 1;
 const inner = (w: number) => w - 2 * (PAD + BORDER);
 
 // Container ids for the home page (kept stable so text can be updated in place).
-export const ID = { statusL: 1, statusR: 2, calendar: 3, todo: 4, music: 5, menu: 10, menuInfo: 11, page: 20, notesList: 30, notesInfo: 31, note: 32, reminder: 33 };
+export const ID = { statusL: 1, statusR: 2, calendar: 3, todo: 4, music: 5, menu: 10, menuInfo: 11, page: 20, notesList: 30, notesInfo: 31, note: 32, reminder: 33, musicArt: 6, bigArt: 40, controls: 41, player: 42 };
 
 export type HomeData = {
   now: Date;
@@ -17,7 +19,10 @@ export type HomeData = {
   agenda: Agenda;
   todos: string[];
   nextReminder: Reminder | null;
+  music: MusicState;
 };
+
+export type MusicState = { connected: boolean; np: NowPlaying | null; error: string };
 
 export const PAGES = ['HOME', 'ASK', 'MUSIC', 'ALERTS', 'MAPS', 'NOTES', 'RECORD'] as const;
 export type PageName = (typeof PAGES)[number];
@@ -34,7 +39,7 @@ export function clockText(now: Date, weather: Weather | null): string {
 }
 
 // Right-align the clock by moving its container, since text is left-aligned.
-function clockBox(text: string) {
+export function clockBox(text: string) {
   const width = Math.min(getTextWidth(text) + 2 * 2 + 14, 400);
   return { xPosition: W - width, width };
 }
@@ -76,8 +81,21 @@ export function whenText(at: string, now = new Date()): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${t}`;
 }
 
-function musicText(): string {
-  return ['MUSIC', '♪ Spotify connects', '   in the next build', '◀◀    ▶    ▶▶'].join('\n');
+// Home widget. With a cover, the text is pushed right with spaces so the picture fits on the left.
+export const HOME_ART = 112;
+const SPACE = Math.max(1, getTextWidth(' '));
+export function homeMusicText(m: MusicState): string {
+  if (!m.connected) return ['MUSIC', '♪ Connect Spotify', '   on the phone screen'].join('\n');
+  if (!m.np) return ['MUSIC', '♪ Nothing playing', m.error ? pxTruncate(m.error, inner(276)) : '   Play in Spotify'].join('\n');
+  const indent = ' '.repeat(Math.ceil((HOME_ART + 8) / SPACE));
+  const w = inner(276) - HOME_ART - 10;
+  const np = m.np;
+  return [
+    indent + (np.isPlaying ? '▶ PLAYING' : '││ PAUSED'),
+    indent + pxTruncate(np.title, w),
+    indent + pxTruncate(np.artist, w),
+    indent + `${mmss(np.progressMs)} / ${mmss(np.durationMs)}`,
+  ].join('\n');
 }
 
 const box = { borderWidth: BORDER, borderColor: 2, borderRadius: 6, paddingLength: PAD };
@@ -85,15 +103,25 @@ const box = { borderWidth: BORDER, borderColor: 2, borderRadius: 6, paddingLengt
 export function homePage(d: HomeData) {
   const clock = clockText(d.now, d.weather);
   const cb = clockBox(clock);
+  const page = homeLayout(d, clock, cb);
+  if (page.imageObject) {
+    page.textObject.forEach((t, i) => Object.assign(t, { zOrderIndex: i }));
+    page.imageObject[0].zOrderIndex = page.textObject.length;
+  }
+  return page;
+}
+
+function homeLayout(d: HomeData, clock: string, cb: { xPosition: number; width: number }) {
   return {
-    containerTotalNum: 5,
+    containerTotalNum: d.music.np?.coverUrl ? 6 : 5,
     textObject: [
       { containerID: ID.statusL, containerName: 'status-left', xPosition: 0, yPosition: 0, width: 200, height: 33, paddingLength: 2, content: statusLeft(d.agenda.unread), isEventCapture: 0 },
       { containerID: ID.statusR, containerName: 'status-right', xPosition: cb.xPosition, yPosition: 0, width: cb.width, height: 33, paddingLength: 2, content: clock, isEventCapture: 0 },
       { containerID: ID.calendar, containerName: 'calendar', xPosition: 0, yPosition: 36, width: 292, height: 252, ...box, content: calendarText(d.agenda), isEventCapture: 1 },
       { containerID: ID.todo, containerName: 'todo', xPosition: 300, yPosition: 36, width: 276, height: 118, ...box, content: todoText(d.todos, d.nextReminder), isEventCapture: 0 },
-      { containerID: ID.music, containerName: 'music', xPosition: 300, yPosition: 160, width: 276, height: 128, ...box, content: musicText(), textColor: 3, isEventCapture: 0 },
+      { containerID: ID.music, containerName: 'music', xPosition: 300, yPosition: 160, width: 276, height: 128, ...box, content: homeMusicText(d.music), textColor: d.music.np ? 4 : 3, isEventCapture: 0 },
     ],
+    ...(d.music.np?.coverUrl ? { imageObject: [{ containerID: ID.musicArt, containerName: 'music-art', xPosition: 306, yPosition: 168, width: HOME_ART, height: HOME_ART, zOrderIndex: 1 }] } : {}),
   };
 }
 
@@ -121,7 +149,6 @@ export function menuInfo(selected: number): string {
 export function placeholderPage(name: PageName) {
   const text: Record<string, string> = {
     ASK: 'Chat with Claude.\nComes with the voice build.',
-    MUSIC: 'Spotify player.\nComes when Spotify is connected.',
     ALERTS: 'Your notifications list.\nThe G2 still pops up new ones.',
     MAPS: 'Mini map, search and ETA.\nComes in a later build.',
     RECORD: 'Record & analyze sessions.\nComes in a later build.',
@@ -199,5 +226,60 @@ export function reminderPopup(r: Reminder) {
       borderWidth: 2, borderColor: 4, borderRadius: 10, paddingLength: 12,
       content: `● REMINDER  ${whenText(r.at)}\n\n${r.text}\n\nTap: done   Double-tap: snooze 10 min`, isEventCapture: 1,
     }],
+  };
+}
+
+// ---------- Music ----------
+export const BIG_ART = 136;
+export const CONTROLS = ['Play/Pause', '▶▶  Next', '◀◀  Back', 'VOL +', 'VOL -'] as const;
+
+function bar(np: NowPlaying, width: number): string {
+  const n = Math.max(6, Math.floor(width / Math.max(1, getTextWidth('■'))) - 1);
+  const filled = np.durationMs ? Math.round((np.progressMs / np.durationMs) * n) : 0;
+  return '■'.repeat(filled) + '□'.repeat(n - filled);
+}
+
+export function playerText(m: MusicState): string {
+  const w = inner(W - 152);
+  if (!m.np) return ['MUSIC', '', m.error || 'Nothing playing.', 'Start music in Spotify on your phone,', 'then come back here.', '', 'Hold: menu   Double-tap: Home'].map(l => pxTruncate(l, w)).join('\n');
+  const np = m.np;
+  const left = mmss(np.progressMs);
+  const right = mmss(np.durationMs);
+  return [
+    pxTruncate(`${np.isPlaying ? '▶ PLAYING' : '││ PAUSED'}${np.device ? '  ·  ' + np.device : ''}`, w),
+    pxTruncate(np.title, w),
+    pxTruncate(np.artist, w),
+    np.context ? pxTruncate(`From  ${np.context}`, w) : '',
+    `${left}  ${bar(np, w - getTextWidth(`${left}    ${right}`))}  ${right}`,
+    '',
+    pxTruncate(`VOL ${np.volume ?? '–'}%`, w),
+    m.error ? pxTruncate(`! ${m.error}`, w) : np.upNext ? pxTruncate(`UP NEXT  ${np.upNext}`, w) : '',
+  ].join('\n');
+}
+
+export function musicPage(m: MusicState) {
+  if (!m.connected) {
+    return {
+      containerTotalNum: 1,
+      textObject: [{
+        containerID: ID.page, containerName: 'page', xPosition: 0, yPosition: 0, width: W, height: H, ...box, paddingLength: 12,
+        content: 'MUSIC\n\nSpotify is not connected yet.\nOn your phone, open NOVA in the Even app\nand tap Connect Spotify.\n\nHold: menu   Double-tap: Home', isEventCapture: 1,
+      }],
+    };
+  }
+  const hasArt = !!m.np?.coverUrl;
+  return {
+    containerTotalNum: hasArt ? 3 : 2,
+    listObject: [{
+      containerID: ID.controls, containerName: 'controls', xPosition: 0, yPosition: 144, width: 148, height: H - 144,
+      borderWidth: 1, borderColor: 4, borderRadius: 6, paddingLength: 4,
+      itemContainer: { itemCount: CONTROLS.length, itemWidth: 136, isItemSelectBorderEn: 1, itemName: [...CONTROLS] },
+      isEventCapture: 1,
+    }],
+    textObject: [{
+      containerID: ID.player, containerName: 'player', xPosition: 152, yPosition: 0, width: W - 152, height: H, ...box,
+      content: playerText(m), isEventCapture: 0,
+    }],
+    ...(hasArt ? { imageObject: [{ containerID: ID.bigArt, containerName: 'big-art', xPosition: 4, yPosition: 4, width: BIG_ART, height: BIG_ART }] } : {}),
   };
 }

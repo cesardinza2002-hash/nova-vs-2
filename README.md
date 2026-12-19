@@ -17,7 +17,8 @@ A personal heads-up assistant for the G2 glasses: a Home screen with a calendar,
 | Weather | Live, from your phone's location (Open-Meteo, no account) |
 | To-do | Live, edited on the phone screen of the app |
 | Calendar + unread email count | Live once you set up `apps-script/Code.gs` (steps on the phone screen) |
-| Menu: Home, Ask, Music, Alerts, Maps, Notes, Record | Menu works; Home and Notes are built, the rest come in later builds |
+| Menu: Home, Ask, Music, Alerts, Maps, Notes, Record | Menu works; Home, Music and Notes are built, the rest come in later builds |
+| Music (Spotify) | Home widget with cover art; Music page with player, progress, volume, up next and controls. Needs Spotify Premium and a free Spotify developer app (steps on the phone screen) |
 | Notes & reminders | Write them on the phone; read them under Menu → NOTES; reminders pop up on the glasses at their time while NOVA is open |
 
 ## Load it on your glasses (developer mode)
