@@ -2,9 +2,14 @@
 // Phase 1: real clock, real weather (Open-Meteo, no key), to-dos you edit on the phone,
 // and your Google Calendar through a small Google Apps Script you own (optional).
 
+export type Note = { id: string; title: string; body: string; created: number };
+export type Reminder = { id: string; text: string; at: string; done: boolean; shown: boolean }; // at: 'YYYY-MM-DDTHH:MM' local, or ''
+
 export type Settings = {
   calendarUrl: string; // Apps Script web-app URL, including ?key=...
   todos: string[];
+  notes: Note[];
+  reminders: Reminder[];
 };
 
 export type AgendaItem = { time: string; title: string };
@@ -14,7 +19,11 @@ export type Weather = { tempF: number; label: string };
 export const DEFAULT_SETTINGS: Settings = {
   calendarUrl: '',
   todos: ['Add your to-dos on the phone screen'],
+  notes: [],
+  reminders: [],
 };
+
+export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 const TAMPA = { latitude: 27.95, longitude: -82.46 };
 

@@ -24,6 +24,12 @@
     .help li { display: list-item; padding: 2px 0; border: 0; border-radius: 0; }
     a { color: #9fe8bd; }
     code { font-size: 13px; }
+    form.stack { flex-direction: column; }
+    form.stack .row { display: flex; gap: 8px; }
+    textarea { min-height: 96px; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid #33433b; background: #0b0e0d; color: #fff; font: inherit; resize: vertical; }
+    input[type=datetime-local] { flex: 1; color-scheme: dark; }
+    li .muted { font-size: 13px; }
+    .sr { position: absolute; left: -9999px; }
   </style>
 </head>
 <body>
@@ -45,6 +51,34 @@
       </form>
     </section>
 
+    <section aria-labelledby="rem-h">
+      <h2 id="rem-h">Reminders</h2>
+      <p class="muted">The next one shows on Home. At the time, it pops up on your glasses while NOVA is open.</p>
+      <ul id="reminders"></ul>
+      <form id="reminderForm" class="stack">
+        <label for="reminderText" class="sr">Reminder</label>
+        <input id="reminderText" placeholder="Remind me to…" autocomplete="off">
+        <div class="row">
+          <label for="reminderAt" class="sr">When</label>
+          <input id="reminderAt" type="datetime-local">
+          <button type="submit">Add</button>
+        </div>
+      </form>
+    </section>
+
+    <section aria-labelledby="notes-h">
+      <h2 id="notes-h">Notes</h2>
+      <p class="muted">Read them on your glasses under Menu → NOTES.</p>
+      <ul id="notes"></ul>
+      <form id="noteForm" class="stack">
+        <label for="noteTitle" class="sr">Title</label>
+        <input id="noteTitle" placeholder="Title" autocomplete="off">
+        <label for="noteBody" class="sr">Note</label>
+        <textarea id="noteBody" placeholder="Write your note…"></textarea>
+        <button type="submit">Save note</button>
+      </form>
+    </section>
+
     <section aria-labelledby="cal-h">
       <h2 id="cal-h">Calendar</h2>
       <p class="muted">Paste the link to your calendar script (see the steps below).</p>
@@ -57,7 +91,7 @@
         One-time setup, about 3 minutes:
         <ol>
           <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> and create a new project.</li>
-          <li>Delete what's there and paste in <a href="https://github.com/cesardinza2002-hash/nova-vs-2/blob/main/apps-script/Code.gs" target="_blank" rel="noopener">this code</a> and change <code>SECRET</code> to any long password.</li>
+          <li>Delete what's there and paste in <a href="https://github.com/cesardinza2002-hash/nova-vs-2/blob/main/apps-script/Code.gs" target="_blank" rel="noopener">this code</a>. Then ⚙ Project Settings → Script properties → add <code>NOVA_CALENDAR_KEY</code> with a password (letters and numbers).</li>
           <li>Deploy → New deployment → Web app. Execute as: Me. Who has access: Anyone.</li>
           <li>Copy the web app link, add <code>?key=</code> and your password to the end, and paste it above.</li>
         </ol>
@@ -66,7 +100,7 @@
 
     <section aria-labelledby="ctl-h">
       <h2 id="ctl-h">On the glasses</h2>
-      <p class="muted">Hold the temple or ring: menu. Swipe: move. Tap: open. Double-tap: back to Home.</p>
+      <p class="muted">Hold the temple or ring: menu. Swipe: move. Tap: open. Double-tap: back.</p>
     </section>
   </main>
   <script type="module" src="/src/main.ts"></script>
