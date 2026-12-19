@@ -11,7 +11,7 @@ const BORDER = 1;
 const inner = (w: number) => w - 2 * (PAD + BORDER);
 
 // Container ids for the home page (kept stable so text can be updated in place).
-export const ID = { statusL: 1, statusR: 2, calendar: 3, todo: 4, music: 5, menu: 10, menuInfo: 11, page: 20, notesList: 30, notesInfo: 31, note: 32, reminder: 33, musicArt: 6, bigArt: 40, controls: 41, player: 42 };
+export const ID = { statusL: 1, statusR: 2, calendar: 3, todo: 4, music: 5, menu: 10, menuInfo: 11, page: 20, notesList: 30, notesInfo: 31, note: 32, reminder: 33, musicArt: 6, input: 7, bigArt: 40, controls: 41, player: 42 };
 
 export type HomeData = {
   now: Date;
@@ -46,12 +46,12 @@ export function clockBox(text: string) {
 }
 
 function statusLeft(unread: number | null) {
-  return unread && unread > 0 ? `≡ MENU   ● ${unread} email` : '≡ MENU';
+  return unread && unread > 0 ? `≡   ● ${unread} email` : '≡';
 }
 
 // Home focus: swipe moves it, tap opens it. Border + padding stay the same total size,
 // so text never re-wraps when the highlight moves.
-export const HOME_FOCUS = ['menu', 'calendar', 'todo', 'music'] as const;
+export const HOME_FOCUS = ['calendar', 'todo', 'music'] as const;
 export type HomeFocus = (typeof HOME_FOCUS)[number];
 const ring = (on: boolean) => on
   ? { borderWidth: 2, borderColor: 4, borderRadius: 6, paddingLength: PAD - 1 }
@@ -119,10 +119,11 @@ export function homePage(d: HomeData) {
 
 function homeLayout(d: HomeData, clock: string, cb: { xPosition: number; width: number }) {
   return {
-    containerTotalNum: 5,
+    containerTotalNum: 6,
     textObject: [
-      { containerID: ID.statusL, containerName: 'status-left', xPosition: 0, yPosition: 0, width: 200, height: 33, content: statusLeft(d.agenda.unread), isEventCapture: 1,
-        ...(d.focus === 'menu' ? { borderWidth: 1, borderColor: 4, borderRadius: 4, paddingLength: 1 } : { paddingLength: 2 }) },
+      { containerID: ID.statusL, containerName: 'status-left', xPosition: 0, yPosition: 0, width: 200, height: 33, paddingLength: 2, content: statusLeft(d.agenda.unread), isEventCapture: 0 },
+      // Invisible input catcher: empty, so nothing on screen moves when you swipe.
+      { containerID: ID.input, containerName: 'input', xPosition: 204, yPosition: 0, width: 24, height: 33, paddingLength: 0, content: '', isEventCapture: 1 },
       { containerID: ID.statusR, containerName: 'status-right', xPosition: cb.xPosition, yPosition: 0, width: cb.width, height: 33, paddingLength: 2, content: clock, isEventCapture: 0 },
       { containerID: ID.calendar, containerName: 'calendar', xPosition: 0, yPosition: 36, width: 292, height: 252, ...ring(d.focus === 'calendar'), content: calendarText(d.agenda), isEventCapture: 0 },
       { containerID: ID.todo, containerName: 'todo', xPosition: 300, yPosition: 36, width: 276, height: 118, ...ring(d.focus === 'todo'), content: todoText(d.todos, d.nextReminder), isEventCapture: 0 },
@@ -149,7 +150,7 @@ export function menuPage(selected: number) {
 
 export function menuInfo(selected: number): string {
   void selected;
-  return ['NOVA', '', 'Swipe: move', 'Tap: open', 'Double-tap: back to Home', '', '', `build ${__BUILD__}`].join('\n');
+  return ['NOVA', '', 'Swipe: move', 'Tap: open', 'Double-tap: back to Home', '', 'Hold: menu', '', `build ${__BUILD__}`].join('\n');
 }
 
 export function placeholderPage(name: PageName) {

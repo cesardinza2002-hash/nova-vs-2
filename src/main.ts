@@ -26,7 +26,7 @@ const state = {
   agenda: sampleAgenda() as Agenda,
   music: { connected: false, np: null, error: '' } as MusicState,
   clockWidth: 0,
-  focus: 'menu' as HomeFocus,
+  focus: 'calendar' as HomeFocus,
   art: { url: '', home: null as number[] | null, big: null as number[] | null },
 };
 
@@ -229,8 +229,18 @@ function onEvent(e: any) {
   if (!ev) return;
   const t: number | undefined = ev.eventType;
   if (t !== 8) debug(`glasses: ${EVENT_NAMES[t ?? 0] ?? 'event ' + t} (${e.listEvent ? 'list ' + (ev.currentSelectItemIndex ?? 0) : e.textEvent ? 'text' : 'system'}) on ${state.screen.kind}${state.screen.kind === 'home' ? ' [' + state.focus + ']' : ''}`);
-  try { handleEvent(e, ev, t); } catch (err) { debug('event error: ' + String(err)); }
+  // A tap waits a moment: if a hold or double-tap follows (tap-then-hold opens the menu),
+  // the tap is cancelled so it doesn't also open or tick something.
+  if (pendingTap) { clearTimeout(pendingTap); pendingTap = null; }
+  const run = () => { try { handleEvent(e, ev, t); } catch (err) { debug('event error: ' + String(err)); } };
+  if (isTap(t)) {
+    pendingTap = setTimeout(() => { pendingTap = null; run(); }, TAP_WAIT_MS);
+    return;
+  }
+  run();
 }
+const TAP_WAIT_MS = 350;
+let pendingTap: ReturnType<typeof setTimeout> | null = null;
 
 function handleEvent(e: any, ev: any, type: number | undefined) {
   const s = state.screen;
@@ -241,6 +251,7 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
     if (isTap(type) && !e.listEvent) { finishReminder(s.id, false).then(() => show(s.back)); return; }
     return;
   }
+  // Hold (or tap-then-hold) opens the menu from anywhere.
   if (type === OsEventTypeList.LONG_PRESS_EVENT) {
     if (s.kind !== 'menu') {
       const current = s.kind === 'page' ? PAGES.indexOf(s.name) : s.kind === 'notes' || s.kind === 'note' ? PAGES.indexOf('NOTES') : s.kind === 'music' ? PAGES.indexOf('MUSIC') : 0;
@@ -249,7 +260,7 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
     return;
   }
   if (s.kind === 'home') {
-    // Swipe down/up moves the highlight between Menu, Calendar, To-do and Music.
+    // Swipe down/up moves the highlight between Calendar, To-do and Music.
     if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT || type === OsEventTypeList.SCROLL_TOP_EVENT) {
       // One swipe moves one widget: ignore the extra signals a single swipe can send.
       const now = Date.now();
@@ -264,8 +275,7 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
     if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) { show({ kind: 'menu', selected: 0 }); return; }
     if (isTap(type) && !e.listEvent) {
       const f = state.focus;
-      if (f === 'menu') show({ kind: 'menu', selected: 0 });
-      else if (f === 'calendar') show({ kind: 'calendar' });
+      if (f === 'calendar') show({ kind: 'calendar' });
       else if (f === 'todo') show({ kind: 'todo' });
       else { show({ kind: 'music' }); pollMusic(true); }
       return;
@@ -274,7 +284,7 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
   }
   if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
     if (s.kind === 'note') show({ kind: 'notes' });
-    else { state.focus = 'menu'; show({ kind: 'home' }); }
+    else show({ kind: 'home' });
     return;
   }
   if (s.kind === 'todo' && e.listEvent && isTap(type)) {
