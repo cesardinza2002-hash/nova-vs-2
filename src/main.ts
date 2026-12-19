@@ -2,7 +2,7 @@ import { waitForEvenAppBridge, OsEventTypeList, AppLocationAccuracy, StartUpPage
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk';
 import { DEFAULT_SETTINGS, newId, agendaError, getAgenda, getWeather, sampleAgenda } from './data';
 import type { Agenda, Reminder, Settings, Weather } from './data';
-import { homePage, calendarPage, todoPage, HOME_FOCUS, menuPage, menuInfo, placeholderPage, clockText, clockBox, PAGES, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, homeMusicText, CONTROLS, HOME_ART, BIG_ART } from './glasses';
+import { homePage, calendarPage, todoPage, HOME_FOCUS, menuPage, menuInfo, placeholderPage, clockText, clockBox, PAGES, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, homeMusicText, CONTROLS , BIG_ART } from './glasses';
 import type { PageName, NotesItem, MusicState, HomeFocus } from './glasses';
 import { useAuth, startLogin, finishLogin, nowPlaying, estimate, isSlowedDown, control, coverBytes, spotifyError, REDIRECT } from './spotify';
 import type { Control } from './spotify';
@@ -47,16 +47,36 @@ async function saveSettings(s: Settings) {
 }
 
 // ---------- glasses rendering ----------
+// Only one redraw at a time. Over Bluetooth a redraw takes a moment; if more requests
+// arrive meanwhile, only the newest one is drawn next.
+let drawing = false;
+let pending: Screen | null = null;
 async function show(screen: Screen) {
-  if (!bridge) return;
   state.screen = screen;
+  pending = screen;
+  if (drawing || !bridge) return;
+  drawing = true;
+  try {
+    while (pending) {
+      const next = pending;
+      pending = null;
+      try { await draw(next); } catch (err) { debug('draw error: ' + String(err)); }
+    }
+  } finally {
+    drawing = false;
+  }
+}
+
+async function draw(screen: Screen) {
+  if (!bridge) return;
   const page = render(screen);
   if (!state.started) {
     const r = await bridge.createStartUpPageContainer(page as never);
     state.started = r === StartUpPageCreateResult.success;
     log(`glasses page created: ${state.started ? 'ok' : 'failed (' + r + ')'}`);
   } else {
-    await bridge.rebuildPageContainer(page as never);
+    const ok = await bridge.rebuildPageContainer(page as never);
+    if (!ok) debug(`redraw failed: ${screen.kind}`);
   }
   if (screen.kind === 'home') state.clockWidth = clockBox(clockText(new Date(), state.weather)).width;
   await sendArt(screen);
@@ -65,13 +85,13 @@ async function show(screen: Screen) {
 // Album cover: converted once per song, sent after each page build.
 async function sendArt(screen: Screen) {
   const url = state.music.np?.coverUrl;
-  if (!bridge || !url || (screen.kind !== 'home' && screen.kind !== 'music')) return;
+  if (!bridge || !url || screen.kind !== 'music') return;
   if (state.art.url !== url) {
-    state.art = { url, home: await coverBytes(url, HOME_ART), big: await coverBytes(url, BIG_ART) };
+    state.art = { url, home: null, big: await coverBytes(url, BIG_ART) };
   }
-  const isHome = screen.kind === 'home';
-  const data = isHome ? state.art.home : state.art.big;
-  if (!data || state.screen !== screen) return;
+  const isHome = false;
+  const data = state.art.big;
+  if (!data || pending || state.screen !== screen) return;
   await bridge.updateImageRawData({ containerID: isHome ? ID.musicArt : ID.bigArt, containerName: isHome ? 'music-art' : 'big-art', imageData: data } as never);
 }
 
@@ -92,10 +112,10 @@ async function pollMusic(force = false) {
     if (!bridge) return;
     if (state.screen.kind === 'music') {
       if (layoutChanged) await show(state.screen);
-      else await bridge.textContainerUpgrade({ containerID: ID.player, containerName: 'player', content: playerText(state.music) } as never);
+      else await upgrade(ID.player, 'player', playerText(state.music));
     } else if (state.screen.kind === 'home') {
       if (layoutChanged) await show(state.screen);
-      else await bridge.textContainerUpgrade({ containerID: ID.music, containerName: 'music', content: homeMusicText(state.music) } as never);
+      else await upgrade(ID.music, 'music', homeMusicText(state.music));
     }
   } finally {
     musicBusy = false;
@@ -109,8 +129,8 @@ async function localMusicTick() {
   if (!np) return;
   state.music = { ...state.music, np };
   if (np.isPlaying && np.progressMs >= np.durationMs && !isSlowedDown()) { pollMusic(true); return; }
-  if (state.screen.kind === 'music') await bridge.textContainerUpgrade({ containerID: ID.player, containerName: 'player', content: playerText(state.music) } as never);
-  else if (state.screen.kind === 'home') await bridge.textContainerUpgrade({ containerID: ID.music, containerName: 'music', content: homeMusicText(state.music) } as never);
+  if (state.screen.kind === 'music') await upgrade(ID.player, 'player', playerText(state.music));
+  else if (state.screen.kind === 'home') await upgrade(ID.music, 'music', homeMusicText(state.music));
 }
 
 async function runControl(c: Control) {
@@ -118,7 +138,7 @@ async function runControl(c: Control) {
   if (err) {
     controlError = { msg: err, until: Date.now() + 8000 };
     state.music.error = err;
-    bridge?.textContainerUpgrade({ containerID: ID.player, containerName: 'player', content: playerText(state.music) } as never);
+    upgrade(ID.player, 'player', playerText(state.music));
     return;
   }
   setTimeout(() => pollMusic(true), 350);
@@ -178,13 +198,18 @@ async function finishReminder(id: string, snooze: boolean) {
   }
 }
 
+async function upgrade(containerID: number, containerName: string, content: string) {
+  if (!bridge || drawing) return;
+  try { await bridge.textContainerUpgrade({ containerID, containerName, content } as never); } catch (err) { debug('update error: ' + String(err)); }
+}
+
 async function tickClock() {
   await checkReminders();
   if (!bridge || state.screen.kind !== 'home') return;
   // The clock box moves when its width changes, so only rebuild then.
   const text = clockText(new Date(), state.weather);
   if (clockBox(text).width !== state.clockWidth) await show(state.screen);
-  else await bridge.textContainerUpgrade({ containerID: ID.statusR, containerName: 'status-right', content: text } as never);
+  else await upgrade(ID.statusR, 'status-right', text);
 }
 
 function open(index: number) {
@@ -199,7 +224,12 @@ const isTap = (type: number | undefined) => type === undefined || type === OsEve
 function onEvent(e: any) {
   const ev = e.listEvent ?? e.textEvent ?? e.sysEvent;
   if (!ev) return;
-  const type: number | undefined = ev.eventType;
+  const t: number | undefined = ev.eventType;
+  if (t !== 8) debug(`glasses: ${EVENT_NAMES[t ?? 0] ?? 'event ' + t} (${e.listEvent ? 'list ' + (ev.currentSelectItemIndex ?? 0) : e.textEvent ? 'text' : 'system'}) on ${state.screen.kind}${state.screen.kind === 'home' ? ' [' + state.focus + ']' : ''}`);
+  try { handleEvent(e, ev, t); } catch (err) { debug('event error: ' + String(err)); }
+}
+
+function handleEvent(e: any, ev: any, type: number | undefined) {
   const s = state.screen;
 
   if (type === OsEventTypeList.FOREGROUND_ENTER_EVENT) { refresh(); return; }
@@ -269,7 +299,7 @@ function onEvent(e: any) {
     if (isTap(type)) { open(idx); return; }
     if (idx !== s.selected) {
       state.screen = { kind: 'menu', selected: idx };
-      bridge?.textContainerUpgrade({ containerID: ID.menuInfo, containerName: 'menu-info', content: menuInfo(idx) } as never);
+      upgrade(ID.menuInfo, 'menu-info', menuInfo(idx));
     }
   }
 }
@@ -290,7 +320,18 @@ async function refresh() {
 
 // ---------- phone screen ----------
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-function log(msg: string) { const el = $('log'); if (el) el.textContent = msg; }
+function log(msg: string) { const el = $('log'); if (el) el.textContent = msg; debug(msg); }
+const debugLines: string[] = [];
+function debug(msg: string) {
+  const t = new Date();
+  debugLines.unshift(`${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')}  ${msg}`);
+  debugLines.length = Math.min(debugLines.length, 25);
+  const el = document.getElementById('debugLog');
+  if (el) el.textContent = debugLines.join('\n');
+}
+window.addEventListener('error', e => debug('error: ' + e.message));
+window.addEventListener('unhandledrejection', e => debug('error: ' + String(e.reason)));
+const EVENT_NAMES: Record<number, string> = { 0: 'tap', 1: 'swipe up', 2: 'swipe down', 3: 'double-tap', 4: 'app opened', 5: 'app closed', 9: 'hold', 10: 'hold released' };
 function setStatus(msg: string) { const el = $('status'); if (el) el.textContent = msg; }
 
 function renderTodos() {
@@ -469,6 +510,7 @@ async function main() {
   const timeout = setTimeout(() => log('Open this page inside the Even Realities app to use it on your glasses.'), 4000);
   try {
     bridge = await waitForEvenAppBridge();
+    debug('NOVA build ' + __BUILD__);
     clearTimeout(timeout);
     log('Connected to the Even app.');
   } catch {

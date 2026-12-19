@@ -92,18 +92,16 @@ export function whenText(at: string, now = new Date()): string {
 
 // Home widget. With a cover, the text is pushed right with spaces so the picture fits on the left.
 export const HOME_ART = 112;
-const SPACE = Math.max(1, getTextWidth(' '));
 export function homeMusicText(m: MusicState): string {
   if (!m.connected) return ['MUSIC', '♪ Connect Spotify', '   on the phone screen'].join('\n');
   if (!m.np) return ['MUSIC', '♪ Nothing playing', m.error ? pxTruncate(m.error, inner(276)) : '   Play in Spotify'].join('\n');
-  const indent = ' '.repeat(Math.ceil((HOME_ART + 8) / SPACE));
-  const w = inner(276) - HOME_ART - 10;
+  const w = inner(276);
   const np = m.np;
   return [
-    indent + (np.isPlaying ? '▶ PLAYING' : '││ PAUSED'),
-    indent + pxTruncate(np.title, w),
-    indent + pxTruncate(np.artist, w),
-    indent + `${mmss(np.progressMs)} / ${mmss(np.durationMs)}`,
+    np.isPlaying ? '▶ PLAYING' : '││ PAUSED',
+    pxTruncate(np.title, w),
+    pxTruncate(np.artist, w),
+    `${mmss(np.progressMs)} / ${mmss(np.durationMs)}`,
   ].join('\n');
 }
 
@@ -112,17 +110,12 @@ const box = { borderWidth: BORDER, borderColor: 2, borderRadius: 6, paddingLengt
 export function homePage(d: HomeData) {
   const clock = clockText(d.now, d.weather);
   const cb = clockBox(clock);
-  const page = homeLayout(d, clock, cb);
-  if (page.imageObject) {
-    page.textObject.forEach((t, i) => Object.assign(t, { zOrderIndex: i }));
-    page.imageObject[0].zOrderIndex = page.textObject.length;
-  }
-  return page;
+  return homeLayout(d, clock, cb);
 }
 
 function homeLayout(d: HomeData, clock: string, cb: { xPosition: number; width: number }) {
   return {
-    containerTotalNum: d.music.np?.coverUrl ? 6 : 5,
+    containerTotalNum: 5,
     textObject: [
       { containerID: ID.statusL, containerName: 'status-left', xPosition: 0, yPosition: 0, width: 200, height: 33, content: statusLeft(d.agenda.unread), isEventCapture: 0,
         ...(d.focus === 'menu' ? { borderWidth: 1, borderColor: 4, borderRadius: 4, paddingLength: 1 } : { paddingLength: 2 }) },
@@ -131,7 +124,6 @@ function homeLayout(d: HomeData, clock: string, cb: { xPosition: number; width: 
       { containerID: ID.todo, containerName: 'todo', xPosition: 300, yPosition: 36, width: 276, height: 118, ...ring(d.focus === 'todo'), content: todoText(d.todos, d.nextReminder), isEventCapture: 0 },
       { containerID: ID.music, containerName: 'music', xPosition: 300, yPosition: 160, width: 276, height: 128, ...ring(d.focus === 'music'), content: homeMusicText(d.music), textColor: d.music.np ? 4 : 3, isEventCapture: 0 },
     ],
-    ...(d.music.np?.coverUrl ? { imageObject: [{ containerID: ID.musicArt, containerName: 'music-art', xPosition: 306, yPosition: 168, width: HOME_ART, height: HOME_ART, zOrderIndex: 1 }] } : {}),
   };
 }
 
@@ -153,7 +145,7 @@ export function menuPage(selected: number) {
 
 export function menuInfo(selected: number): string {
   void selected;
-  return ['NOVA', '', 'Swipe: move', 'Tap: open', 'Double-tap: back to Home'].join('\n');
+  return ['NOVA', '', 'Swipe: move', 'Tap: open', 'Double-tap: back to Home', '', '', `build ${__BUILD__}`].join('\n');
 }
 
 export function placeholderPage(name: PageName) {
