@@ -2,13 +2,15 @@ import { waitForEvenAppBridge, OsEventTypeList, AppLocationAccuracy, StartUpPage
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk';
 import { DEFAULT_SETTINGS, newId, agendaError, getAgenda, getWeather, sampleAgenda } from './data';
 import type { Agenda, Reminder, Settings, Weather } from './data';
-import { homePage, menuPage, menuInfo, placeholderPage, clockText, clockBox, PAGES, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, homeMusicText, CONTROLS, HOME_ART, BIG_ART } from './glasses';
-import type { PageName, NotesItem, MusicState } from './glasses';
+import { homePage, calendarPage, todoPage, HOME_FOCUS, menuPage, menuInfo, placeholderPage, clockText, clockBox, PAGES, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, homeMusicText, CONTROLS, HOME_ART, BIG_ART } from './glasses';
+import type { PageName, NotesItem, MusicState, HomeFocus } from './glasses';
 import { useAuth, startLogin, finishLogin, nowPlaying, control, coverBytes, spotifyError, REDIRECT } from './spotify';
 import type { Control } from './spotify';
 
 type Screen =
   | { kind: 'home' }
+  | { kind: 'calendar' }
+  | { kind: 'todo' }
   | { kind: 'menu'; selected: number }
   | { kind: 'page'; name: PageName }
   | { kind: 'notes' }
@@ -24,6 +26,7 @@ const state = {
   agenda: sampleAgenda() as Agenda,
   music: { connected: false, np: null, error: '' } as MusicState,
   clockWidth: 0,
+  focus: 'menu' as HomeFocus,
   art: { url: '', home: null as number[] | null, big: null as number[] | null },
 };
 
@@ -119,7 +122,9 @@ function nextReminder(): Reminder | null {
 
 function render(screen: Screen): object {
   switch (screen.kind) {
-    case 'home': return homePage({ now: new Date(), weather: state.weather, agenda: state.agenda, todos: state.settings.todos, nextReminder: nextReminder(), music: state.music });
+    case 'home': return homePage({ now: new Date(), weather: state.weather, agenda: state.agenda, todos: state.settings.todos, nextReminder: nextReminder(), music: state.music, focus: state.focus });
+    case 'calendar': return calendarPage(state.agenda);
+    case 'todo': return todoPage(state.settings.todos);
     case 'music': return musicPage(state.music);
     case 'menu': return menuPage(screen.selected);
     case 'notes': return notesPage(notesItems(state.settings.reminders, state.settings.notes));
@@ -199,9 +204,37 @@ function onEvent(e: any) {
     }
     return;
   }
+  if (s.kind === 'home') {
+    // Swipe down/up moves the highlight between Menu, Calendar, To-do and Music.
+    if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT || type === OsEventTypeList.SCROLL_TOP_EVENT) {
+      const i = HOME_FOCUS.indexOf(state.focus);
+      const step = type === OsEventTypeList.SCROLL_BOTTOM_EVENT ? 1 : -1;
+      state.focus = HOME_FOCUS[(i + step + HOME_FOCUS.length) % HOME_FOCUS.length];
+      show(s);
+      return;
+    }
+    if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) { show({ kind: 'menu', selected: 0 }); return; }
+    if (isTap(type) && !e.listEvent) {
+      const f = state.focus;
+      if (f === 'menu') show({ kind: 'menu', selected: 0 });
+      else if (f === 'calendar') show({ kind: 'calendar' });
+      else if (f === 'todo') show({ kind: 'todo' });
+      else { show({ kind: 'music' }); pollMusic(true); }
+      return;
+    }
+    return;
+  }
   if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
     if (s.kind === 'note') show({ kind: 'notes' });
-    else if (s.kind !== 'home') show({ kind: 'home' });
+    else { state.focus = 'menu'; show({ kind: 'home' }); }
+    return;
+  }
+  if (s.kind === 'todo' && e.listEvent && isTap(type)) {
+    const i = e.listEvent.currentSelectItemIndex ?? 0;
+    if (state.settings.todos[i] !== undefined) {
+      state.settings.todos.splice(i, 1);
+      saveSettings(state.settings).then(() => { renderTodos(); show({ kind: 'todo' }); });
+    }
     return;
   }
   if (s.kind === 'music' && e.listEvent && isTap(type)) {
@@ -264,7 +297,7 @@ function renderTodos() {
       state.settings.todos.splice(i, 1);
       await saveSettings(state.settings);
       renderTodos();
-      redrawIfShowing('home');
+      redrawIfShowing('home', 'todo');
     };
     li.append(span, btn);
     ul.append(li);
@@ -410,7 +443,7 @@ function wirePhoneUi() {
     input.value = '';
     await saveSettings(state.settings);
     renderTodos();
-    redrawIfShowing('home');
+    redrawIfShowing('home', 'todo');
   };
   $<HTMLFormElement>('calForm').onsubmit = async ev => {
     ev.preventDefault();
