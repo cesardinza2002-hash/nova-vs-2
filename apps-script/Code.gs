@@ -1,11 +1,11 @@
 // NOVA calendar link — runs in YOUR Google account at script.google.com.
 // It returns today's events, tomorrow's first event and your unread email count as JSON.
-// Only someone with the link AND the key below can read it.
+// Set a new key only in your private Google Apps Script project.
 
 const SECRET = 'change-me-to-a-long-random-password';
 
 function doGet(e) {
-  if (!e || !e.parameter || e.parameter.key !== SECRET) {
+  if (!SECRET || SECRET === 'change-me-to-a-long-random-password' || !e || !e.parameter || e.parameter.key !== SECRET) {
     return json({ error: 'wrong key' });
   }
   const tz = Session.getScriptTimeZone();
