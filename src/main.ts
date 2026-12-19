@@ -221,6 +221,9 @@ function open(index: number) {
 // A tap arrives with eventType 0, which the bridge may leave out entirely.
 const isTap = (type: number | undefined) => type === undefined || type === OsEventTypeList.CLICK_EVENT;
 
+const SWIPE_GAP_MS = 600;
+let lastSwipe = 0;
+
 function onEvent(e: any) {
   const ev = e.listEvent ?? e.textEvent ?? e.sysEvent;
   if (!ev) return;
@@ -248,6 +251,10 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
   if (s.kind === 'home') {
     // Swipe down/up moves the highlight between Menu, Calendar, To-do and Music.
     if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT || type === OsEventTypeList.SCROLL_TOP_EVENT) {
+      // One swipe moves one widget: ignore the extra signals a single swipe can send.
+      const now = Date.now();
+      if (now - lastSwipe < SWIPE_GAP_MS) return;
+      lastSwipe = now;
       const i = HOME_FOCUS.indexOf(state.focus);
       const step = type === OsEventTypeList.SCROLL_BOTTOM_EVENT ? 1 : -1;
       state.focus = HOME_FOCUS[(i + step + HOME_FOCUS.length) % HOME_FOCUS.length];

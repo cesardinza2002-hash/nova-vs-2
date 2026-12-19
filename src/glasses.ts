@@ -61,10 +61,14 @@ function calendarText(agenda: Agenda): string {
   const w = inner(292);
   const lines = ['CALENDAR · TODAY'];
   const items = agenda.today.length ? agenda.today : [{ time: '', title: 'Nothing else today' }];
-  const room = agenda.tomorrow ? 6 : 7;
+  // Never more than fits in the box (8 lines), so the box itself never scrolls.
+  let room = agenda.tomorrow ? 6 : 7;
+  const more = items.length > room ? items.length - (room - 1) : 0;
+  if (more) room -= 1;
   for (const e of items.slice(0, room)) {
     lines.push(pxTruncate(e.time ? `${e.time}  ${e.title}` : `       ${e.title}`, w));
   }
+  if (more) lines.push(`       +${more} more · tap to see all`);
   if (agenda.tomorrow) lines.push(pxTruncate(`TOMORROW  ${agenda.tomorrow}`, w));
   return lines.join('\n');
 }
@@ -117,10 +121,10 @@ function homeLayout(d: HomeData, clock: string, cb: { xPosition: number; width: 
   return {
     containerTotalNum: 5,
     textObject: [
-      { containerID: ID.statusL, containerName: 'status-left', xPosition: 0, yPosition: 0, width: 200, height: 33, content: statusLeft(d.agenda.unread), isEventCapture: 0,
+      { containerID: ID.statusL, containerName: 'status-left', xPosition: 0, yPosition: 0, width: 200, height: 33, content: statusLeft(d.agenda.unread), isEventCapture: 1,
         ...(d.focus === 'menu' ? { borderWidth: 1, borderColor: 4, borderRadius: 4, paddingLength: 1 } : { paddingLength: 2 }) },
       { containerID: ID.statusR, containerName: 'status-right', xPosition: cb.xPosition, yPosition: 0, width: cb.width, height: 33, paddingLength: 2, content: clock, isEventCapture: 0 },
-      { containerID: ID.calendar, containerName: 'calendar', xPosition: 0, yPosition: 36, width: 292, height: 252, ...ring(d.focus === 'calendar'), content: calendarText(d.agenda), isEventCapture: 1 },
+      { containerID: ID.calendar, containerName: 'calendar', xPosition: 0, yPosition: 36, width: 292, height: 252, ...ring(d.focus === 'calendar'), content: calendarText(d.agenda), isEventCapture: 0 },
       { containerID: ID.todo, containerName: 'todo', xPosition: 300, yPosition: 36, width: 276, height: 118, ...ring(d.focus === 'todo'), content: todoText(d.todos, d.nextReminder), isEventCapture: 0 },
       { containerID: ID.music, containerName: 'music', xPosition: 300, yPosition: 160, width: 276, height: 128, ...ring(d.focus === 'music'), content: homeMusicText(d.music), textColor: d.music.np ? 4 : 3, isEventCapture: 0 },
     ],
