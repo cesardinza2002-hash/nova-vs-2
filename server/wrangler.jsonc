@@ -1,0 +1,17 @@
+{
+  "name": "nova-server",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // A deploy must not erase settings typed into the Cloudflare website.
+  "keep_vars": true,
+  // No request logging: transcripts and questions must never end up in logs.
+  "observability": { "enabled": false },
+  // Cloudflare's own speech-to-text. No key needed.
+  "ai": { "binding": "AI" },
+  // Holds one tiny record: how many requests of each kind were made today.
+  "durable_objects": {
+    "bindings": [{ "name": "USAGE", "class_name": "UsageCounter" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UsageCounter"] }]
+}

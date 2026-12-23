@@ -77,6 +77,7 @@ function token(): Promise<string> {
 }
 
 async function renew(): Promise<string> {
+  const mine = auth;
   if (!auth.clientId || !auth.refreshToken) throw new Error('not connected');
   const r = await fetch(`${AUTH}/api/token`, {
     method: 'POST',
@@ -85,6 +86,7 @@ async function renew(): Promise<string> {
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) throw new Error(j.error === 'invalid_grant' ? 'Spotify sign-in expired. Tap Connect again.' : `Spotify token error (${j.error || r.status})`);
+  if (auth !== mine) throw new Error('not connected'); // disconnected meanwhile
   access = { token: j.access_token, expires: Date.now() + (j.expires_in - 60) * 1000 };
   if (j.refresh_token && j.refresh_token !== auth.refreshToken) {
     auth = { ...auth, refreshToken: j.refresh_token };
