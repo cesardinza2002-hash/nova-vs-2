@@ -200,14 +200,17 @@ function ctxFor(id: ModuleId): Ctx {
       lateText.set(cid, { name, content });
       touch();
     },
-    async navigateTo(query) {
-      const wanted = query.trim().toLowerCase();
-      const saved = state.settings.places.find(p => p.name.toLowerCase() === wanted);
+    async navigateTo(query, wanted = () => true) {
+      // Home and Work can be said in Spanish too, whichever way they were saved.
+      const same: Record<string, string> = { casa: 'home', 'mi casa': 'home', trabajo: 'work', 'el trabajo': 'work', escuela: 'school', universidad: 'school' };
+      const plain = (t: string) => { const k = t.trim().toLowerCase(); return same[k] ?? k; };
+      const saved = state.settings.places.find(p => plain(p.name) === plain(query));
       if (saved) { startNav(saved); return ''; }
       try {
         const l = bridge ? await bridge.getAppLocation({ accuracy: AppLocationAccuracy.Low, timeoutMs: 4000 }).catch(() => null) : null;
         const [f] = await maps.findPlaces(query, l ? toPos(l) : null);
         if (!f) return `I could not find ${query}.`;
+        if (!wanted()) return '';
         startNav({ id: newId(), name: query, ...f });
         return '';
       } catch { return 'The address search did not answer.'; }
@@ -482,7 +485,8 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
 
   if (type === OsEventTypeList.FOREGROUND_ENTER_EVENT) { refresh(); return; }
   if (type === OsEventTypeList.ABNORMAL_EXIT_EVENT || type === OsEventTypeList.SYSTEM_EXIT_EVENT) {
-    if (s.kind === 'app') modules[s.id].close?.();
+    const open = s.kind === 'popup' ? s.back : s;
+    if (open.kind === 'app') modules[open.id].close?.();
     if (nav) stopNav();
     stopMic().catch(() => { /* already off */ });
     return;

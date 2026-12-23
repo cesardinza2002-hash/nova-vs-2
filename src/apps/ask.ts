@@ -221,7 +221,7 @@ const make: MakeApp = ctx => {
       if (id !== run) return;
       if (place) {
         set({ k: 'busy', text: `Opening Maps: ${place}…`, heard: q });
-        const why = await openMaps(place);
+        const why = await openMaps(place, () => id === run);
         if (id !== run) return; // Maps opened, which closed this app
         if (why) noteOnLast(why);
       }
@@ -250,7 +250,7 @@ const make: MakeApp = ctx => {
     renderPhone();
     return place;
   }
-  const openMaps = (place: string) => ctx.navigateTo(place).catch(() => 'Maps could not start.');
+  const openMaps = (place: string, wanted?: () => boolean) => ctx.navigateTo(place, wanted).catch(() => 'Maps could not start.');
   function noteOnLast(text: string) {
     const last = turns[turns.length - 1];
     if (last) turns = [...turns.slice(0, -1), { ...last, done: [...last.done, text] }];

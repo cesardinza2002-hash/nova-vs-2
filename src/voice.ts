@@ -4,6 +4,7 @@
 export type Phrase = { pcm: Uint8Array; speaker: 'self' | 'other' | 'unknown'; startedAt: number }; // 16 kHz s16le mono
 export type ListenOptions = {
   onPhrase(p: Phrase): void;      // one stretch of speech, cut at a pause (or at maxMs)
+  onEnd?(problem: string): void;  // listening ended without you calling stop(): show this
   onLevel?(level: number): void;  // 0..1, a few times a second, for a simple meter. Stops coming if the microphone dies.
   pauseMs?: number;               // silence that ends a phrase (default 800)
   maxMs?: number;                 // longest phrase (default 15000)
@@ -26,6 +27,7 @@ const START_MIN = 80;        // never react to anything quieter than this (of 32
 const KEEP_MIN = 50;
 const REOPEN_S = 3;          // no sound data at all for this long: ask for the microphone again...
 const GIVE_UP_S = 6;         // ...and then give up
+const LOST_S = 20;           // more patient once sound has arrived: glasses may send nothing while it is quiet
 
 const BLOCKED = 'The microphone is switched off on your phone.';
 
@@ -85,6 +87,9 @@ class Cutter {
       this.add(full, role);
     }
   }
+
+  // No sound data is arriving: treat it as a pause.
+  idle() { if (this.speaking) this.finish(); }
 
   // keep: deliver whatever was being said. Nothing more comes out after this.
   close(keep: boolean) {
@@ -245,19 +250,21 @@ export async function listen(o: ListenOptions): Promise<Listening> {
   active?.stop();
   return new Promise<Listening>((resolve, reject) => {
     let quiet = 0; // seconds without any sound data
+    let started = false;
     let stopped: Promise<void> | null = null;
-    const end = (message: string, keep = true) => {
+    const end = (message: string, keep = true, byApp = false) => {
       if (stopped) return stopped;
       clearInterval(timer);
       if (active === me) active = null;
       me.cutter.close(keep && !mic?.blocked());
       stopped = powerOff();
-      reject(new Error(message)); // does nothing once listening has started
+      if (!started) reject(new Error(message));
+      else if (!byApp) report(() => o.onEnd?.(message));
       return stopped;
     };
     const me: Active = {
       cutter: new Cutter(o),
-      heard() { quiet = 0; resolve({ stop: () => me.stop() }); },
+      heard() { quiet = 0; started = true; resolve({ stop: () => end('', true, true) }); },
       stop: (keep = true) => end(mic?.blocked() ? BLOCKED : 'The microphone was stopped.', keep),
     };
     const turnOn = () => power(true, () => active === me);
@@ -265,7 +272,8 @@ export async function listen(o: ListenOptions): Promise<Listening> {
       if (mic?.blocked()) { end(BLOCKED, false); return; }
       quiet++;
       if (quiet === REOPEN_S) turnOn().catch(() => { /* gives up below */ });
-      if (quiet >= GIVE_UP_S) end('No sound is coming from the microphone. Put your glasses on and try again.');
+      if (started && quiet >= 2) me.cutter.idle();
+      if (quiet >= (started ? LOST_S : GIVE_UP_S)) end('No sound is coming from the microphone. Put your glasses on and try again.');
     }, 1000);
     active = me;
     turnOn().then(

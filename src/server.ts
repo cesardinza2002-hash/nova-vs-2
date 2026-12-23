@@ -8,6 +8,11 @@ export type Action =
   | { type: 'navigate'; place: string };
 export type Analysis = { title: string; summary: string; notes: string[]; reminders: { text: string; at?: string }[]; flashcards: { q: string; a: string }[] };
 
+// code is the server's own word for the problem, such as 'daily_limit' (no use retrying until tomorrow).
+export class ServerError extends Error {
+  constructor(message: string, readonly code: string, readonly status: number) { super(message); }
+}
+
 export const serverReady = (s: Settings) => !!(s.serverUrl && s.serverToken);
 
 async function call(s: Settings, path: string, body?: unknown, ms = 30000): Promise<any> {
@@ -23,7 +28,7 @@ async function call(s: Settings, path: string, body?: unknown, ms = 30000): Prom
       signal: stop.signal,
     });
     const j = await r.json().catch(() => null);
-    if (!r.ok) throw new Error(j?.error?.message ?? `The NOVA server answered ${r.status}.`);
+    if (!r.ok) throw new ServerError(j?.error?.message ?? `The NOVA server answered ${r.status}.`, j?.error?.code ?? '', r.status);
     return j;
   } catch (e) {
     if (stop.signal.aborted) throw new Error('The NOVA server took too long.');
@@ -36,6 +41,8 @@ const pad = (n: number) => String(n).padStart(2, '0');
 export const localNow = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+// No password needed: tells whether the address is right and which keys the server has.
+export const health = (s: Settings): Promise<{ ok: true; features: { ask: boolean; transcribe: boolean } }> => call({ ...s, serverToken: s.serverToken || '-' }, '/health', undefined, 10000);
 export const checkServer = (s: Settings): Promise<{ ok: true }> => call(s, '/check', undefined, 10000);
 export const transcribe = (s: Settings, pcm: Uint8Array, lang?: 'en' | 'es'): Promise<{ text: string; language?: string }> => call(s, '/transcribe' + (lang ? `?lang=${lang}` : ''), pcm);
 export const ask = (s: Settings, messages: { role: 'user' | 'assistant'; content: string }[], context?: string): Promise<{ answer: string; actions: Action[] }> =>

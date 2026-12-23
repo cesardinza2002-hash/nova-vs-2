@@ -19,7 +19,8 @@ export type Ctx = {
   data(): { agenda: Agenda; weather: Weather | null };
   redraw(): void;                        // this app's page changed layout: draw it again in full
   setText(id: number, name: string, content: string): void; // quick text change, no redraw
-  navigateTo(place: string): Promise<string>; // starts Maps; returns '' or a problem to show
+  // Starts Maps; returns '' or a problem to show. wanted() is asked again just before Maps opens.
+  navigateTo(place: string, wanted?: () => boolean): Promise<string>;
   phoneChanged(): void;                  // to-dos, notes or reminders changed: refresh the phone lists
   debug(msg: string): void;              // Troubleshooting box; never log what was said, or keys
 };
