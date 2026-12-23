@@ -29,14 +29,14 @@
       <p>NOVA runs inside the Even Realities app on your phone, because that is what talks to your glasses.</p>
       <p>This page is still useful for one thing: signing in to Spotify. Sign in below, copy the code you get, and paste it into NOVA in the Even app.</p>
       <button type="button" class="quiet" id="lookAround">Look at the other screens</button>
-      <p class="muted">Anything you type there stays in this browser. It does not reach your glasses.</p>
+      <p class="muted">What you save there stays in this browser. It does not reach your glasses.</p>
     </section>
 
     <section class="mic app-only" id="micCard">
       <input type="checkbox" role="switch" id="micOff" aria-labelledby="micTitle" aria-describedby="micHelp">
       <span>
         <strong id="micTitle">Microphone off (work)</strong>
-        <span class="muted" id="micHelp">While this is on, nothing in NOVA can listen. Turn it on at the hospital: NOVA must not record there.</span>
+        <span class="muted" id="micHelp">While this switch is on, nothing in NOVA can listen. Always switch it on at the hospital: NOVA must not record there.</span>
       </span>
     </section>
 
@@ -203,7 +203,7 @@
             <p>Shows your Google Calendar and how many unread emails you have. A small script in your own Google account sends them to NOVA. It takes about 5 minutes and is easiest on a computer.</p>
             <ol>
               <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> with your Google account and tap <b>New project</b>.</li>
-              <li>Delete the text you see there. Paste in all of <a href="https://github.com/cesardinza2002-hash/nova-vs-2/blob/main/apps-script/Code.gs" target="_blank" rel="noopener">this code</a> and save. You do not need to change anything in it.
+              <li>Delete the text you see there. Paste in all of <a href="https://github.com/cesardinza2002-hash/nova-vs-2/blob/main/apps-script/Code.gs" target="_blank" rel="noopener">this code</a> (on that page, the button with two squares above the code copies it) and save. You do not need to change anything in it.
                 <button type="button" class="quiet" data-copy="https://github.com/cesardinza2002-hash/nova-vs-2/blob/main/apps-script/Code.gs">Copy the link to the code</button></li>
               <li>Open <b>Project Settings</b> (the gear on the left). At the bottom, under <b>Script properties</b>, add one. Property: <code>NOVA_CALENDAR_KEY</code>. Value: a new, long password you make up, with only letters and numbers. Save it.</li>
               <li>Tap <b>Deploy</b>, then <b>New deployment</b>. Next to “Select type”, tap the gear and choose <b>Web app</b>. Set “Execute as” to <b>Me</b> and “Who has access” to <b>Anyone</b>. Tap <b>Deploy</b>.</li>
@@ -274,6 +274,7 @@
                   <code class="value" id="webApp"></code>
                   <button type="button" class="quiet" id="webAppCopy">Copy</button></li>
               </ol>
+              <p class="muted">If Spotify shows an error page: “INVALID_CLIENT” means the Client ID is wrong. Copy it again, and do not use the “Client secret”. “Redirect URI” means the address from step 3 is not in your Spotify app exactly as shown.</p>
             </div>
             <form id="spotifyForm" class="stack">
               <div class="field">
@@ -319,7 +320,7 @@
             <svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg>
           </summary>
           <div class="body">
-            <p>Used for your local weather and for Maps. Without it, NOVA shows the weather for Tampa and Maps cannot guide you.</p>
+            <p>Used for your local weather and for Maps. Without it, NOVA shows the weather for Tampa and Maps cannot guide you. NOVA sends your position only to the free weather and map services it uses (Open-Meteo and OpenStreetMap).</p>
             <ol>
               <li>Tap <b>Check location</b>. If your phone asks, choose <b>Allow while using the app</b>.</li>
               <li>If it still does not work, open your phone’s <b>Settings</b>, find the <b>Even Realities</b> app, tap <b>Location</b> and allow it.</li>

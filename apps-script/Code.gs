@@ -1,11 +1,12 @@
 // NOVA calendar and email link — runs in YOUR Google account at script.google.com.
 // It returns today's events, tomorrow's first event and your unread email count as JSON.
-// Your password is NOT written here. Set it in: ⚙ Project Settings > Script properties >
-// add a property named NOVA_CALENDAR_KEY with your password as the value.
+// You do not need to change anything in this code. Never write your calendar password here:
+// set it in ⚙ Project Settings > Script properties > add a property named NOVA_CALENDAR_KEY
+// with your calendar password as the value.
 //
 // Optional: to see who your unread emails are from in the Alerts app, add a second property
 // named NOVA_SHOW_EMAIL with the value yes. Until then only the number of unread emails is sent.
-// Turn it on only after choosing a password that has never been on GitHub or in a chat.
+// Turn it on only with a calendar password that has never been on GitHub or in a chat.
 
 function doGet(e) {
   const props = PropertiesService.getScriptProperties();

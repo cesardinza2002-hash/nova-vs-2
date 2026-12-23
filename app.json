@@ -9,7 +9,7 @@
   "permissions": [
     {
       "name": "network",
-      "desc": "Gets the weather, your calendar, your Spotify music, and map routes to show on the glasses.",
+      "desc": "Gets the weather, your calendar and email count, Spotify and map routes, and sends your questions and speech to your own NOVA server.",
       "whitelist": [
         "https://api.open-meteo.com",
         "https://script.google.com",

@@ -57,7 +57,7 @@ Open your address with `/health` on the end. You should see:
 
 If something says `false`, a secret is missing or the password is under 20 characters. In Cloudflare open **Workers & Pages → nova-server → Settings → Variables and Secrets** and fix it there.
 
-Then type the address and your password into the NOVA app.
+Then, in NOVA on your phone, open **Setup → NOVA server**, type the address (without `/health`) and your NOVA password, and tap **Save and test**. To test the Anthropic key too, open **Apps** and type a question under **Ask Claude**.
 
 ### If the button does not work
 
@@ -73,8 +73,8 @@ If you are comfortable with a terminal: `cd server && npm install && npx wrangle
 
 ### Turning it off
 
-- **Pause:** delete the `NOVA_TOKEN` secret in Cloudflare. The server then refuses everyone.
-- **Lost phone, or someone knows the password:** change `NOVA_TOKEN` to a new one.
+- **Pause:** in **Settings → Variables and Secrets**, delete the `NOVA_TOKEN` secret in Cloudflare. The server then refuses everyone.
+- **Lost phone, or someone knows the password:** change `NOVA_TOKEN` to a new one, and type the new one in NOVA under **Setup → NOVA server**.
 - **For good:** in Cloudflare, **Workers & Pages → nova-server → Settings → Delete**. Then delete the `nova` key at Anthropic.
 
 ---

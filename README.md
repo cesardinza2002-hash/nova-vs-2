@@ -1,40 +1,57 @@
 # NOVA for Even Realities G2
 
-A personal heads-up assistant for the G2 glasses: a Home screen with a 5 x 3 grid of app icons under a line with the clock, date, weather and unread email.
+A personal assistant for the G2 glasses, version 0.5 (alpha). It is a web page that runs inside the Even Realities app on your phone and draws on the glasses.
 
 ## On the glasses
 
-- **Hold** the temple or R1 ring: go to Home
-- **Swipe**: move through the apps on Home (double-tap on Home leaves NOVA)
-- **Tap**: open a page
-- **Double-tap**: back to Home
+- **Swipe**: move between apps, or through text
+- **Tap**: open or choose
+- **Double-tap**: go back. On Home: leave NOVA
+- **Hold** the temple or the R1 ring: jump to Home
 
-## What works in this build (0.1)
+| App | What it does | Needs |
+|---|---|---|
+| Calendar | Today's events and the first one tomorrow | Calendar and email |
+| To-do | Your list. Tap one to mark it done | |
+| Notes, Reminders | Read what you wrote on the phone. Reminders pop up at their time while NOVA is open: tap for done, double-tap for 10 more minutes | |
+| Music | What is playing, with pause, skip and, where Spotify allows it, volume | Spotify |
+| Weather | Now, today and tomorrow | |
+| Alerts | Reminders that are due, the next event and unread emails | Calendar and email |
+| Ask | Ask Claude by voice. It can also add to-dos, reminders and notes, and start Maps | NOVA server |
+| Maps | A map with the next turn, for walking, biking or driving | Location permission |
+| Record | Live captions and suggestions, then a summary, notes and flashcards | NOVA server |
+| Translate | Live captions in English, Spanish or one more language | NOVA server |
+| Briefing | Your day on one or two pages | |
 
-| Part | Status |
-|---|---|
-| Clock, date | Live |
-| Weather | Live, from your phone's location (Open-Meteo, no account) |
-| To-do | Live, edited on the phone screen of the app |
-| Calendar + unread email count | Live once you set up `apps-script/Code.gs` (steps on the phone screen) |
-| Apps | Calendar, To-do, Notes, Reminders, Music, Weather, Alerts and Maps work; Ask and Record come in later builds |
-| Maps | Street map that follows you, next turn, distance, arrival time and speed, for walking, biking or driving. Places are saved on the phone. Uses free OpenStreetMap services (© OpenStreetMap contributors) |
-| Alerts | Overdue reminders, next event and unread emails; email senders only if you turn on `NOVA_SHOW_EMAIL` in the script |
-| Music (Spotify) | Player with cover art, progress, up next and controls (volume where Spotify allows it). Needs Spotify Premium and a free Spotify developer app (steps on the phone screen) |
-| Notes & reminders | Write them on the phone; read them in the Notes and Reminders apps; reminders pop up on the glasses at their time while NOVA is open |
+Lists on the glasses show the first 20 items.
 
-## Load it on your glasses (developer mode)
+## On the phone
 
-1. In the Even Realities app, turn on developer mode for Even Hub.
-2. Scan the QR code for the app's web address. Make one with `npx evenhub qr --url <address>`.
+- **Today**: to-dos, reminders, notes and what Briefing includes
+- **Apps**: Ask, recordings, Translate options and your places for Maps
+- **Setup**: the steps for everything in the "Needs" column, a copy of your settings, and Troubleshooting
+
+The **Microphone off (work)** switch at the top stops everything that listens. **Use it at the hospital, and record people only when everyone has agreed.**
+
+## Setting it up
+
+Open NOVA in the Even app and follow **Setup**. It shows every step and tests the result. The server has its own guide: [server/README.md](server/README.md). It is the only part that costs money.
+
+## Where your data goes
+
+- Settings, notes and transcripts stay on your phone. This repository is public: never put a password, key or script link in it.
+- The weather comes from Open-Meteo, and Maps from OpenStreetMap services (© OpenStreetMap contributors). They receive your position, and Maps also sends the address you look for.
+- Your calendar comes from your own Google script, and music from your own Spotify app.
+- Speech and questions go to your own NOVA server, which uses Cloudflare and Anthropic. Ask also sends today's calendar, weather, to-dos and reminders.
 
 ## Develop
 
 ```bash
 npm install
-npm run dev          # local server
-npx evenhub qr       # QR for the local server (phone on the same Wi-Fi)
-npm run pack         # build nova.ehpk for Even Hub
+npm run dev      # local server
+npx evenhub qr   # QR code for it (phone on the same Wi-Fi)
+npx evenhub-simulator http://localhost:5173
+npm run pack     # builds nova.ehpk for Even Hub
 ```
 
-The simulator: `npx evenhub-simulator http://localhost:5173`.
+Every push to `main` publishes the web version to GitHub Pages. It contains only the built page, not `server/` or `apps-script/`.

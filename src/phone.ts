@@ -349,7 +349,7 @@ function status(id: ItemId): [Is, string] {
   switch (id) {
     case 'server':
       if (serverReady(s)) return [server.is, server.text];
-      return s.serverUrl || s.serverToken ? ['warn', s.serverUrl ? 'The password is missing.' : 'The address is missing.'] : ['none', 'Not set up. Needed for Ask, Record and Translate.'];
+      return s.serverUrl || s.serverToken ? ['warn', s.serverUrl ? 'The NOVA password is missing.' : 'The server address is missing.'] : ['none', 'Not set up. Needed for Ask, Record and Translate.'];
     case 'calendar': {
       if (!s.calendarUrl) return ['none', 'Not set up'];
       if (calendarBusy) return ['wait', 'Checking…'];
@@ -368,7 +368,11 @@ function status(id: ItemId): [Is, string] {
       return located === null ? ['wait', 'Checking…'] : located ? ['ok', 'Working.'] : ['warn', 'NOVA could not get your location.'];
   }
 }
-const calendarProblem = () => /after key=/.test(agendaError) ? 'The password does not match NOVA_CALENDAR_KEY in your script.' : agendaError || 'Google did not answer. Try again.';
+// When the script is not open to "Anyone", Google answers with a sign-in page that a web app may not read:
+// that looks the same as no internet, so say both.
+const calendarProblem = () => !/^Could not reach/.test(agendaError) ? agendaError || 'Google did not answer. Try again.'
+  : navigator.onLine === false ? 'There is no internet right now.'
+  : 'Google did not send your calendar. If your internet works, open Deploy, Manage deployments in your script. Check that “Who has access” is Anyone, and copy the Web app link again.';
 
 function renderSetup() {
   for (const i of items) {
@@ -424,16 +428,16 @@ let serverTest = 0;
 const bad = (text: string) => ({ is: 'warn' as Is, text });
 async function tryServer(s: Settings): Promise<typeof server> {
   let health: Health | null;
-  try { health = await serverHealth(s.serverUrl.replace(/\/+$/, '')); } catch { return bad('Could not reach the server. Check the address and your internet.'); }
-  if (!health) return bad('That address answered, but it is not a NOVA server. Check the address.');
+  try { health = await serverHealth(s.serverUrl.replace(/\/+$/, '')); } catch { return bad(navigator.onLine === false ? 'There is no internet right now.' : 'Could not reach the server. Check your internet, and copy the address from Cloudflare again. It ends in workers.dev.'); }
+  if (!health) return bad('That address answered, but it is not a NOVA server. Copy the address of nova-server from Cloudflare again.');
   try { await checkServer(s); } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    return bad(/^Wrong NOVA password/.test(msg) ? 'The server was found, but the password is wrong. It must be the same as NOVA_TOKEN in Cloudflare.'
+    return bad(/^Wrong NOVA password/.test(msg) ? 'The server was found, but the password is wrong. It must be the same as NOVA_TOKEN in Cloudflare. Tap Show password to check it.'
       : /NOVA_TOKEN/.test(msg) ? 'The server was found, but it has no password yet. In Cloudflare, add NOVA_TOKEN with 20 or more characters.' : msg);
   }
   if (!health.ask) return bad('The password is right, but the Anthropic key is missing. In Cloudflare, add ANTHROPIC_API_KEY.');
   if (!health.transcribe) return bad('The password is right, but speech is not ready. In Cloudflare, check that Workers AI is on for this server.');
-  return { is: 'ok', text: 'Working.' };
+  return { is: 'ok', text: 'Connected.' };
 }
 async function testServer() {
   const s = core.settings();
@@ -447,18 +451,32 @@ async function testServer() {
   renderSetup();
 }
 
-// Accepts an address with or without https:// and anything after the site. Returns '' when it cannot be one.
+// Pasting often adds spaces or line breaks; an address never has any.
+const pastedLink = (id: string) => {
+  const v = input(id).value.replace(/[\s\u200b-\u200d\ufeff]+/g, '').replace(/^http:/i, 'https:');
+  return !v || /^[a-z]+:\/\//i.test(v) ? v : 'https://' + v;
+};
+const ANTHROPIC_KEY = 'That is your Anthropic key. It belongs only in Cloudflare, never in NOVA.';
+const isKey = (v: string) => /^(https:\/\/)?sk-/i.test(v);
+
+// Anything after the site is dropped. Returns '' when it cannot be a server address.
 function tidyServer(v: string): string {
   try {
-    const u = new URL(/^[a-z]+:\/\//i.test(v) ? v : 'https://' + v);
+    const u = new URL(v);
     return u.protocol === 'https:' && u.hostname.includes('.') && !u.username ? u.origin : '';
   } catch { return ''; }
 }
+function addressProblem(v: string, url: string): string {
+  if (isKey(v)) return `${ANTHROPIC_KEY} Here goes the address of your server, from step 6.`;
+  if (/^https:\/\/([\w-]+\.)*(cloudflare\.com|github\.com|github\.io|claude\.com)$/.test(url)) return 'That is a website, not your server. In Cloudflare, open nova-server and copy the address that ends in workers.dev.';
+  if (!url || /your-name/i.test(url)) return `${url ? '“your-name” is only an example.' : 'That address does not look right.'} Copy yours from Cloudflare. It is like https://nova-server.your-name.workers.dev`;
+  return '';
+}
 function passwordProblem(p: string): string {
-  if (/^sk-/i.test(p)) return 'That is your Anthropic key, not your NOVA password. The key belongs only in Cloudflare, never in NOVA. Type the password you made up in step 3.';
-  if (!p) return 'Type the server password too.';
-  if (!/^[\x21-\x7e]+$/.test(p)) return 'The password can only have plain letters, numbers and signs, without spaces.';
-  return p.length < 20 ? 'The password needs 20 or more characters. The server refuses shorter ones.' : '';
+  if (isKey(p)) return `${ANTHROPIC_KEY} Here goes the NOVA password you made up in step 3.`;
+  if (!p) return 'Type your NOVA password too. It is the one you made up in step 3.';
+  if (!/^[\x21-\x7e]+$/.test(p)) return 'The NOVA password can only have plain letters, numbers and signs, without spaces.';
+  return p.length < 20 ? 'The NOVA password needs 20 or more characters. Make up a longer one, put it in NOVA_TOKEN in Cloudflare, and type it here.' : '';
 }
 // The calendar link is kept as one address with ?key=password; people see two separate fields.
 function splitCalendar(url: string): { link: string; key: string } {
@@ -491,14 +509,16 @@ function wireSetup() {
 
   $<HTMLFormElement>('serverForm').onsubmit = async ev => {
     ev.preventDefault();
-    const url = tidyServer(input('serverUrl').value.trim());
+    const typed = pastedLink('serverUrl');
+    const url = tidyServer(typed);
     const token = input('serverToken').value.trim();
-    if (!url) { say('serverSay', 'That address does not look right. It should be like https://nova-server.your-name.workers.dev', 'warn'); input('serverUrl').focus(); return; }
-    const problem = passwordProblem(token);
+    const wrongUrl = addressProblem(typed, url);
+    const problem = wrongUrl || passwordProblem(token);
     if (problem) {
-      if (/^sk-/i.test(token)) input('serverToken').value = '';
+      const f = input(wrongUrl ? 'serverUrl' : 'serverToken');
+      if (isKey(f.value.trim())) f.value = '';
       say('serverSay', problem, 'warn');
-      input('serverToken').focus();
+      f.focus();
       return;
     }
     input('serverUrl').value = url;
@@ -506,8 +526,8 @@ function wireSetup() {
     await core.save();
     say('serverSay', 'Saved. Testing…');
     await testServer();
-    say('serverSay', server.is === 'ok' ? 'It works. Ask, Record and Translate can use it now.' : server.text, server.is);
-    if (server.is === 'ok' && !/\.workers\.dev$/.test(new URL(url).hostname)) say('serverSay', 'It works here. The installed version of NOVA only allows addresses that end in workers.dev, so use that one there.', 'warn');
+    say('serverSay', server.is === 'ok' ? 'Connected. To test your Anthropic key too, open Apps and type a question under Ask Claude.' : server.text, server.is);
+    if (server.is === 'ok' && !/\.workers\.dev$/.test(new URL(url).hostname)) say('serverSay', 'Connected here. The installed version of NOVA only allows addresses that end in workers.dev, so use that one there.', 'warn');
   };
   $('serverForget').onclick = async () => {
     Object.assign(core.settings(), { serverUrl: '', serverToken: '' });
@@ -520,12 +540,22 @@ function wireSetup() {
 
   $<HTMLFormElement>('calForm').onsubmit = async ev => {
     ev.preventDefault();
-    const { link, key: inLink } = splitCalendar(input('calendarUrl').value.trim());
-    const key = inLink || input('calendarKey').value.trim();
-    const problem = !/^https:\/\/script\.google\.com\/.+/.test(link) ? 'That is not the Web app link. It starts with https://script.google.com/ and ends with /exec.'
-      : !link.endsWith('/exec') ? 'Use the Web app link that ends with /exec. You get it from Deploy, New deployment.'
-      : !key ? 'Type the calendar password too (NOVA_CALENDAR_KEY).' : '';
-    if (problem) { say('calSay', problem, 'warn'); return; }
+    const typed = pastedLink('calendarUrl');
+    const { link, key: inLink } = splitCalendar(typed);
+    const password = input('calendarKey').value.trim();
+    // A password just typed counts more than one inside the link.
+    const key = password && password !== splitCalendar(core.settings().calendarUrl).key ? password : inLink || password;
+    const wrongLink = isKey(typed) ? `${ANTHROPIC_KEY} Here goes the Web app link from Google.`
+      : !/^https:\/\/script\.google\.com\/./.test(link) || !/\/s\/[^/]+\/(exec|dev)$/.test(link) ? 'That is not the Web app link. In your script, open Deploy, Manage deployments, and copy the link that ends with /exec.'
+      : link.endsWith('/dev') ? 'That is the test link: it ends with /dev and does not work here. Open Deploy, Manage deployments, and copy the link that ends with /exec.' : '';
+    const problem = wrongLink || (!key ? 'Type the calendar password too. It is the one you put in NOVA_CALENDAR_KEY.' : isKey(key) ? `${ANTHROPIC_KEY} Here goes the calendar password from step 3.` : '');
+    if (problem) {
+      const f = input(wrongLink ? 'calendarUrl' : 'calendarKey');
+      if (isKey(f.value.trim())) f.value = '';
+      say('calSay', problem, 'warn');
+      f.focus();
+      return;
+    }
     core.settings().calendarUrl = `${link}?key=${encodeURIComponent(key)}`;
     input('calendarUrl').value = link;
     input('calendarKey').value = key;
@@ -590,7 +620,7 @@ function wireSpotify() {
   $<HTMLFormElement>('spotifyForm').onsubmit = async ev => {
     ev.preventDefault();
     const id = input('spotifyClientId').value.trim();
-    if (!/^[0-9a-f]{32}$/i.test(id)) { say('musicStatus', 'That Client ID does not look right. It has 32 letters and numbers.', 'warn'); return; }
+    if (!/^[0-9a-f]{32}$/i.test(id)) { say('musicStatus', 'That is not a Client ID. It has 32 letters and numbers. Copy it from your app at developer.spotify.com.', 'warn'); return; }
     // The sign-in that is there now belongs to the old ID, so keep that until the new sign-in is back.
     if (!core.settings().spotifyRefresh) { core.settings().spotifyClientId = id; await core.save(); }
     say('musicStatus', 'Opening Spotify…');
@@ -600,7 +630,7 @@ function wireSpotify() {
   $<HTMLFormElement>('codeForm').onsubmit = async ev => {
     ev.preventDefault();
     const m = input('connectCode').value.replace(/\s+/g, '').match(/^NOVA1\.([0-9a-f]{32})\.(.{20,})$/i);
-    if (!m) { say('musicStatus', 'That connect code is not complete. Copy it again.', 'warn'); return; }
+    if (!m) { say('musicStatus', 'That is not a complete connect code. It starts with NOVA1. Tap Copy code on the web page again, then paste it here.', 'warn'); return; }
     input('connectCode').value = '';
     say('musicStatus', 'Connecting…');
     await core.setSpotify(m[1], m[2]);
@@ -638,6 +668,18 @@ function wireBackup() {
     say('backupSay', (ok ? 'Copied. Open the other NOVA, go to Setup and paste it there. Afterwards, copy something else so your passwords do not stay in the clipboard.'
       : 'Your phone did not allow copying. Press and hold the text below, choose Select all, then Copy.') + (move ? ' This copy is now signed out of Spotify.' : ''), ok ? 'ok' : 'warn');
   };
+
+  // The copied settings hold passwords. Pasted anywhere else (a note, Ask, a password box) they would be shown or sent.
+  document.addEventListener('paste', e => {
+    const text = e.clipboardData?.getData('text') ?? '';
+    if (!/NOVA-SETTINGS-\d/.test(text) || document.body.dataset.in === 'browser' || (e.target as HTMLElement).id === 'restoreText') return;
+    e.preventDefault();
+    openTab('setup');
+    done();
+    input('restoreText').value = text;
+    say('restoreSay', 'That was a copy of your NOVA settings, so it was put here. Tap Check what I pasted.');
+    input('restoreText').focus();
+  });
 
   let found: Partial<Settings> | null = null;
   const done = () => { found = null; $('restoreAsk').hidden = true; $('restoreForm').hidden = false; input('restoreText').value = ''; };
