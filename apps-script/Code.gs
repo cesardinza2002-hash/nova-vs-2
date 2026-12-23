@@ -1,10 +1,15 @@
-// NOVA calendar link — runs in YOUR Google account at script.google.com.
+// NOVA calendar and email link — runs in YOUR Google account at script.google.com.
 // It returns today's events, tomorrow's first event and your unread email count as JSON.
 // Your password is NOT written here. Set it in: ⚙ Project Settings > Script properties >
 // add a property named NOVA_CALENDAR_KEY with your password as the value.
+//
+// Optional: to see who your unread emails are from in the Alerts app, add a second property
+// named NOVA_SHOW_EMAIL with the value yes. Until then only the number of unread emails is sent.
+// Turn it on only after choosing a password that has never been on GitHub or in a chat.
 
 function doGet(e) {
-  const secret = PropertiesService.getScriptProperties().getProperty('NOVA_CALENDAR_KEY');
+  const props = PropertiesService.getScriptProperties();
+  const secret = props.getProperty('NOVA_CALENDAR_KEY');
   if (!secret || !e || !e.parameter || e.parameter.key !== secret) {
     return json({ error: 'wrong key' });
   }
@@ -27,7 +32,22 @@ function doGet(e) {
   let unread = null;
   try { unread = GmailApp.getInboxUnreadCount(); } catch (err) { /* Gmail not allowed */ }
 
-  return json({ today: today, tomorrow: tomorrow, unread: unread });
+  let emails = [];
+  if (props.getProperty('NOVA_SHOW_EMAIL') === 'yes') {
+    try {
+      emails = GmailApp.search('in:inbox is:unread newer_than:7d', 0, 8).map(t => {
+        const m = t.getMessages().pop();
+        return {
+          from: m.getFrom().replace(/\s*<.*>$/, '').replace(/"/g, ''),
+          subject: m.getSubject() || '(no subject)',
+          text: m.getPlainBody().replace(/\s+/g, ' ').trim().slice(0, 300),
+          time: Utilities.formatDate(m.getDate(), tz, 'dd MMM HH:mm'),
+        };
+      });
+    } catch (err) { /* Gmail not allowed */ }
+  }
+
+  return json({ today: today, tomorrow: tomorrow, unread: unread, emails: emails });
 }
 
 function json(obj) {

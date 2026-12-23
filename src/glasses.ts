@@ -3,6 +3,7 @@ import { pxTruncate, getTextWidth } from '@evenrealities/pretext';
 import type { Agenda, Weather, Note, Reminder } from './data';
 import type { Control, NowPlaying } from './spotify';
 import { mmss } from './spotify';
+import type { Mode, Place } from './maps';
 import { ROWS, TILES, labelRow, labelY } from './grid';
 import type { AppId } from './grid';
 
@@ -13,7 +14,7 @@ const BORDER = 1;
 const inner = (w: number) => w - 2 * (PAD + BORDER);
 
 // Container ids (kept stable so text can be updated in place).
-export const ID = { status: 1, input: 2, labels: 3, tiles: 10, page: 20, notesList: 30, notesInfo: 31, note: 32, reminder: 33, bigArt: 40, controls: 41, player: 42 };
+export const ID = { status: 1, input: 2, labels: 3, tiles: 10, page: 20, notesList: 30, notesInfo: 31, note: 32, reminder: 33, bigArt: 40, controls: 41, player: 42, routeText: 50, mapTop: 51 };
 
 export type MusicState = { connected: boolean; np: NowPlaying | null; error: string };
 
@@ -77,7 +78,6 @@ function textPage(content: string) {
 export function soonPage(id: AppId) {
   const text: Partial<Record<AppId, string>> = {
     ask: 'ASK\n\nTalk to Claude and read the answer here.\nNot built yet: it needs an API key first.',
-    maps: 'MAPS\n\nSpeed, distance and arrival time.\nNot built yet.',
     record: 'RECORD\n\nLive captions, summary and notes.\nNot built yet: it uses the same key as Ask.',
   };
   return textPage(`${text[id] ?? ''}\n\nDouble-tap: Home`);
@@ -89,22 +89,81 @@ export function weatherPage(w: Weather | null) {
   return textPage(['WEATHER', '', `Now   ${w.tempF}°F ${w.label}`, '', day('Today', w.today), day('Tomorrow', w.tomorrow), '', 'Double-tap: Home'].join('\n'));
 }
 
-export function alertLines(agenda: Agenda, reminders: Reminder[], now = new Date()): string[] {
-  const lines = reminders
-    .filter(r => !r.done && r.at && new Date(r.at) <= now)
-    .sort((a, b) => a.at.localeCompare(b.at))
-    .map(r => `● REMINDER DUE  ${whenText(r.at, now)}  ${r.text}`);
-  const hhmm = `${two(now.getHours())}:${two(now.getMinutes())}`;
-  const next = agenda.connected ? agenda.today.find(e => /^\d\d:\d\d$/.test(e.time) && e.time >= hhmm) : undefined;
-  if (next) lines.push(`● NEXT EVENT  ${next.time}  ${next.title}`);
-  if (agenda.unread) lines.push(`● EMAIL  ${agenda.unread} unread`);
-  return lines;
+// A list on the left, a short explanation on the right.
+function listPage(items: string[], info: string[]) {
+  return {
+    containerTotalNum: 2,
+    listObject: [{
+      containerID: ID.notesList, containerName: 'list', xPosition: 0, yPosition: 0, width: 376, height: H,
+      borderWidth: 1, borderColor: 4, borderRadius: 6, paddingLength: 6,
+      itemContainer: { itemCount: items.length, itemWidth: 356, isItemSelectBorderEn: 1, itemName: items.map(t => pxTruncate(t, 330)) },
+      isEventCapture: 1,
+    }],
+    textObject: [{
+      containerID: ID.notesInfo, containerName: 'info', xPosition: 384, yPosition: 0, width: W - 384, height: H, paddingLength: 6,
+      content: info.join('\n'), textColor: 2, isEventCapture: 0,
+    }],
+  };
 }
 
-export function alertsPage(agenda: Agenda, reminders: Reminder[]) {
-  const lines = alertLines(agenda, reminders);
-  if (!lines.length) lines.push('Nothing needs you right now.');
-  return textPage(['ALERTS', '', ...lines.map(l => pxTruncate(l, inner(W) - 12)), '', 'Double-tap: Home'].join('\n'));
+// ---------- Alerts ----------
+export type AlertItem = { label: string; detail: string; reminderId?: string };
+
+export function alertItems(agenda: Agenda, reminders: Reminder[], now = new Date()): AlertItem[] {
+  const items: AlertItem[] = reminders
+    .filter(r => !r.done && r.at && new Date(r.at) <= now)
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .map(r => ({ label: `● Due: ${r.text}`, detail: `REMINDER DUE  ·  ${whenText(r.at, now)}\n\n${r.text}`, reminderId: r.id }));
+  const hhmm = `${two(now.getHours())}:${two(now.getMinutes())}`;
+  const next = agenda.connected ? agenda.today.find(e => /^\d\d:\d\d$/.test(e.time) && e.time >= hhmm) : undefined;
+  if (next) items.push({ label: `● ${next.time}  ${next.title}`, detail: `NEXT EVENT  ·  ${next.time}\n\n${next.title}` });
+  const emails = agenda.emails ?? [];
+  for (const m of emails) items.push({ label: `□ ${m.from}: ${m.subject}`, detail: `${m.from}  ·  ${m.time}\n${m.subject}\n\n${m.text}` });
+  if (!emails.length && agenda.unread) items.push({ label: `□ ${agenda.unread} unread emails`, detail: `EMAIL\n\n${agenda.unread} unread in your inbox.\n\nTo see who they are from, turn on email\ndetails: steps on the phone screen.` });
+  return items.slice(0, 20);
+}
+
+export function alertsPage(items: AlertItem[]) {
+  if (!items.length) return textPage('ALERTS\n\nNothing needs you right now.\n\nDouble-tap: Home');
+  return listPage(items.map(i => i.label), ['ALERTS', '', `${items.length} waiting`, '', 'Tap: open', 'Double-tap:', 'Home']);
+}
+
+export const alertPage = (i: AlertItem) => textPage(`${i.detail}\n\n${i.reminderId ? 'Tap: mark done   ' : ''}Double-tap: back`);
+
+// ---------- Maps ----------
+export function placesPage(places: Place[]) {
+  if (!places.length) return textPage('MAPS\n\nNo places yet.\nAdd Home, Work or any address on your\nphone, in the NOVA screen of the Even app.\n\nDouble-tap: Home');
+  return listPage(places.slice(0, 20).map(p => p.name), ['MAPS', '', 'Tap: go there', 'Double-tap:', 'Home']);
+}
+
+export const ROUTE_W = W - 292;
+export function routePage(content: string) {
+  const text = [
+    { containerID: ID.routeText, containerName: 'route', xPosition: 292, yPosition: 0, width: ROUTE_W - 6, height: H, paddingLength: 2, content, isEventCapture: 0 },
+    { containerID: ID.input, containerName: 'input', xPosition: 573, yPosition: 2, width: 2, height: 28, paddingLength: 0, content: ' ', isEventCapture: 1 },
+  ];
+  return {
+    containerTotalNum: 4,
+    textObject: text,
+    imageObject: [0, 1].map(i => ({ containerID: ID.mapTop + i, containerName: `map${i}`, xPosition: 0, yPosition: i * 144, width: 288, height: 144 })),
+  };
+}
+
+export type RouteInfo = {
+  place: string; mode: Mode; whole: boolean; speedMph: number; problem: string; arrived: boolean;
+  turn?: { text: string; road: string; distance: string }; left?: string; minutes?: number; arrive?: Date;
+};
+export function routeText(r: RouteInfo): string {
+  const lines = [r.place];
+  if (r.arrived) lines.push('', '● You have arrived');
+  else if (r.turn) {
+    lines.push('', r.turn.text, r.turn.road, `in ${r.turn.distance}`, '',
+      `${r.left}  ·  ${r.minutes! >= 60 ? Math.floor(r.minutes! / 60) + ' h ' + r.minutes! % 60 : r.minutes} min`,
+      `Arrive ${two(r.arrive!.getHours())}:${two(r.arrive!.getMinutes())}`);
+  } else lines.push('', r.problem || 'Finding the way…');
+  lines.push(`${r.mode.toUpperCase()}  ·  ${r.speedMph} mph`);
+  if (r.turn && r.problem) lines.push(`! ${r.problem}`);
+  return lines.map(l => pxTruncate(l, ROUTE_W - 12)).join('\n');
 }
 
 // ---------- Notes ----------

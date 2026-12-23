@@ -16,7 +16,7 @@ export const APPS: App[] = [
   { id: 'weather', label: 'Weather' },
   { id: 'alerts', label: 'Alerts' },
   { id: 'ask', label: 'Ask', soon: true },
-  { id: 'maps', label: 'Maps', soon: true },
+  { id: 'maps', label: 'Maps' },
   { id: 'record', label: 'Record', soon: true },
 ];
 

@@ -2,26 +2,29 @@
   "package_id": "com.nova.g2assistant",
   "edition": "202601",
   "name": "NOVA",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "min_app_version": "2.2.10",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "network",
-      "desc": "Gets the weather, your calendar and your Spotify music to show on the glasses.",
+      "desc": "Gets the weather, your calendar, your Spotify music, and map routes to show on the glasses.",
       "whitelist": [
         "https://api.open-meteo.com",
         "https://script.google.com",
         "https://script.googleusercontent.com",
         "https://accounts.spotify.com",
         "https://api.spotify.com",
-        "https://i.scdn.co"
+        "https://i.scdn.co",
+        "https://nominatim.openstreetmap.org",
+        "https://routing.openstreetmap.de",
+        "https://overpass-api.de"
       ]
     },
     {
       "name": "location",
-      "desc": "Finds your local weather."
+      "desc": "Finds your local weather and guides you to your saved places."
     }
   ],
   "supported_languages": [

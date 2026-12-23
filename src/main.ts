@@ -1,17 +1,21 @@
 import { waitForEvenAppBridge, OsEventTypeList, AppLocationAccuracy, StartUpPageCreateResult } from '@evenrealities/even_hub_sdk';
-import type { EvenAppBridge } from '@evenrealities/even_hub_sdk';
+import type { AppLocation, EvenAppBridge } from '@evenrealities/even_hub_sdk';
 import { DEFAULT_SETTINGS, newId, agendaError, getAgenda, getWeather, sampleAgenda } from './data';
 import type { Agenda, Reminder, Settings, Weather } from './data';
-import { homePage, statusText, calendarPage, todoPage, soonPage, weatherPage, alertsPage, alertLines, DAYS, clockText, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, controlsFor, BIG_ART } from './glasses';
-import type { NotesItem, MusicState } from './glasses';
+import { homePage, statusText, calendarPage, todoPage, soonPage, weatherPage, alertsPage, alertPage, alertItems, placesPage, routePage, routeText, DAYS, clockText, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, controlsFor, BIG_ART } from './glasses';
+import type { AlertItem, NotesItem, MusicState } from './glasses';
 import { APPS, ROWS, TILES, labelRow, tileBytes, tileKey, hasSelected } from './grid';
 import type { AppId } from './grid';
+import * as maps from './maps';
+import type { Mode, Place, Pos, Route } from './maps';
 import { useAuth, startLogin, finishLogin, nowPlaying, estimate, isSlowedDown, control, coverBytes, spotifyError, REDIRECT } from './spotify';
 import type { Control } from './spotify';
 
 type Screen =
   | { kind: 'home' }
-  | { kind: Exclude<AppId, 'ask' | 'maps' | 'record'> }
+  | { kind: Exclude<AppId, 'ask' | 'record'> }
+  | { kind: 'alert'; item: AlertItem }
+  | { kind: 'route' }
   | { kind: 'soon'; app: AppId }
   | { kind: 'note'; item: NotesItem; back: 'notes' | 'reminders' }
   | { kind: 'popup'; id: string; back: Screen };
@@ -48,9 +52,10 @@ async function saveSettings(s: Settings) {
 // arrive meanwhile, only the newest one is drawn next.
 let drawing = false;
 let pending: Screen | null = null;
-let homeChanged = false; // clock or highlight changed: update Home in place, without a redraw
+let dirty = false; // something small changed: update Home or the route in place, without a redraw
 async function show(screen: Screen) {
   state.screen = screen;
+  if (nav && screen.kind !== 'route' && screen.kind !== 'popup') stopNav();
   pending = screen;
   await pump();
 }
@@ -59,13 +64,14 @@ async function pump() {
   if (drawing || !bridge) return;
   drawing = true;
   try {
-    while (pending || homeChanged) {
+    while (pending || dirty) {
       const next = pending;
       pending = null;
-      homeChanged = false;
+      dirty = false;
       try {
         if (next) await draw(next);
         if (state.screen.kind === 'home' && !pending) await updateHome();
+        if (state.screen.kind === 'route' && !pending) await updateRoute();
       } catch (err) { debug('draw error: ' + String(err)); }
     }
   } finally {
@@ -79,7 +85,7 @@ let sentTiles: (string | null)[] = [null, null, null, null];
 let slowImages = false; // set when pictures take too long: then only the [name] marks the highlight
 
 // Calendar shows today's date and Alerts its count, right on the icons.
-const liveIcons = () => ({ date: new Date().getDate(), weekday: DAYS[new Date().getDay()], badge: alertLines(state.agenda, state.settings.reminders).length });
+const liveIcons = () => ({ date: new Date().getDate(), weekday: DAYS[new Date().getDay()], badge: alertItems(state.agenda, state.settings.reminders).length });
 
 const homeStatus = () => statusText(new Date(), state.weather, state.agenda.unread);
 
@@ -101,7 +107,7 @@ async function updateHome() {
   for (const i of order) {
     const want = tileKey(i, sel, live);
     if (sentTiles[i] === want) continue;
-    if (pending || homeChanged) return; // something newer to show first; the rest follows
+    if (pending || dirty) return; // something newer to show first; the rest follows
     const first = sentTiles[i] === null;
     const imageData = await tileBytes(i, sel, live);
     const t0 = performance.now();
@@ -109,7 +115,7 @@ async function updateHome() {
     const ms = Math.round(performance.now() - t0);
     sentTiles[i] = want;
     if (first || ms > 500 || r !== 'success') debug(`icons ${i}: ${r} in ${ms} ms`);
-    if (!first && ms > 900 && !slowImages) { slowImages = true; homeChanged = true; debug('icons are slow: highlighting names only'); return; }
+    if (!first && ms > 900 && !slowImages) { slowImages = true; dirty = true; debug('icons are slow: highlighting names only'); return; }
   }
 }
 
@@ -120,6 +126,7 @@ async function draw(screen: Screen) {
     sentText = { [ID.status]: homeStatus() };
     for (let r = 0; r < ROWS; r++) sentText[ID.labels + r] = labelRow(r, state.selected);
   }
+  if (screen.kind === 'route' && nav) { nav.sentText = navText(); nav.sentMap = ['', '']; }
   const page = render(screen);
   if (!state.started) {
     const r = await bridge.createStartUpPageContainer(page as never);
@@ -142,6 +149,121 @@ async function sendArt(screen: Screen) {
   const data = state.art.big;
   if (!data || pending || state.screen !== screen) return;
   await bridge.updateImageRawData({ containerID: ID.bigArt, containerName: 'big-art', imageData: data } as never);
+}
+
+// ---------- navigation ----------
+type Nav = {
+  place: Place; mode: Mode; whole: boolean; pos: Pos | null; route: Route | null; problem: string;
+  asking: boolean; askedAt: number; offCount: number; fast: number; off: (() => void) | null;
+  sentText: string; sentMap: string[]; mapAt: number;
+};
+let nav: Nav | null = null;
+
+function toPos(l: AppLocation): Pos {
+  const speed = l.speed && l.speed > 0 ? l.speed : 0;
+  // Direction is only trustworthy while moving.
+  const heading = speed > 0.7 && l.heading !== undefined && l.heading >= 0 ? l.heading : nav?.pos?.heading ?? null;
+  return { lat: l.latitude, lon: l.longitude, speed, heading, accuracy: l.accuracy ?? 20 };
+}
+
+async function startNav(place: Place) {
+  const n: Nav = { place, mode: state.settings.travel, whole: false, pos: null, route: null, problem: '', asking: false, askedAt: 0, offCount: 0, fast: 0, off: null, sentText: '', sentMap: ['', ''], mapAt: 0 };
+  nav = n;
+  show({ kind: 'route' });
+  if (!bridge) return;
+  n.off = bridge.onAppLocationChanged(l => { if (nav === n) onMove(n, toPos(l)); });
+  try {
+    await bridge.startAppLocationUpdates({ accuracy: AppLocationAccuracy.High, distanceFilter: 3, intervalMs: 2000 });
+    const l = await bridge.getAppLocation({ accuracy: AppLocationAccuracy.High, timeoutMs: 10000 });
+    if (nav !== n) { if (!nav) bridge.stopAppLocationUpdates(); return; }
+    if (l) {
+      const pos = toPos(l);
+      n.mode = maps.modeFromSpeed(pos.speed) ?? n.mode;
+      onMove(n, pos);
+    } else if (!n.pos) n.problem = 'No location. Allow it for Even.';
+  } catch (err) { n.problem = 'Location is not available.'; debug('location: ' + String(err)); }
+  touch();
+}
+
+function stopNav() {
+  nav?.off?.();
+  nav = null;
+  bridge?.stopAppLocationUpdates().catch(() => { /* already stopped */ });
+}
+
+const touch = () => { dirty = true; pump(); };
+
+function onMove(n: Nav, pos: Pos) {
+  n.pos = pos;
+  // Clearly driving while set to walk or bike: switch by itself.
+  n.fast = maps.modeFromSpeed(pos.speed) === 'car' ? n.fast + 1 : 0;
+  if (n.mode !== 'car' && n.fast >= 4) { n.mode = 'car'; n.route = null; }
+  if (n.route) {
+    const { off } = maps.locate(n.route, pos);
+    n.offCount = off > 50 + pos.accuracy ? n.offCount + 1 : 0;
+  }
+  if (!n.route || n.offCount >= 3) findRoute(n);
+  maps.loadStreets(pos, n.mode).then(fresh => { if (fresh && nav === n) { n.mapAt = 0; touch(); } }, err => debug('streets: ' + String(err)));
+  touch();
+}
+
+async function findRoute(n: Nav, now = false) {
+  if (!n.pos || n.asking || (!now && Date.now() - n.askedAt < 15000)) return;
+  n.asking = true;
+  n.askedAt = Date.now();
+  const mode = n.mode;
+  try {
+    const route = await maps.getRoute(n.pos, n.place, mode);
+    if (n.mode === mode) { n.route = route; n.offCount = 0; n.problem = ''; }
+  } catch (err) {
+    n.problem = 'No route yet. Retrying…';
+    debug('route: ' + String(err));
+  }
+  n.asking = false;
+  if (nav !== n) return;
+  if (n.mode !== mode) { findRoute(n, true); return; }
+  n.mapAt = 0;
+  touch();
+}
+
+function navText(): string {
+  if (!nav) return '';
+  const { place, mode, whole, pos, route, problem } = nav;
+  const base = { place: place.name, mode, whole, speedMph: maps.mph(pos?.speed ?? 0), problem, arrived: false };
+  if (!pos || !route) return routeText({ ...base, problem: problem || (pos ? '' : 'Finding where you are…') });
+  const { along } = maps.locate(route, pos);
+  const left = route.length - along;
+  if (left < 30) return routeText({ ...base, arrived: true });
+  const seconds = route.seconds * left / route.length;
+  const step = maps.nextStep(route, along);
+  return routeText({
+    ...base, turn: { text: step.text, road: step.road, distance: maps.miles(step.at - along) },
+    left: maps.miles(left), minutes: Math.max(1, Math.round(seconds / 60)), arrive: new Date(Date.now() + seconds * 1000),
+  });
+}
+
+async function updateRoute() {
+  const n = nav;
+  if (!bridge || !n) return;
+  const content = navText();
+  if (content !== n.sentText) {
+    n.sentText = content;
+    await bridge.textContainerUpgrade({ containerID: ID.routeText, containerName: 'route', content } as never);
+  }
+  // The picture is heavier than text: at most every 3 seconds.
+  if (!n.pos || Date.now() - n.mapAt < 3000) return;
+  n.mapAt = Date.now();
+  const halves = await maps.drawMap(n.pos, n.route, n.place, n.whole, n.mode);
+  for (let i = 0; i < 2; i++) {
+    const key = halves[i].join();
+    if (n.sentMap[i] === key) continue;
+    if (pending || nav !== n) return;
+    const t0 = performance.now();
+    const r = await bridge.updateImageRawData({ containerID: ID.mapTop + i, containerName: `map${i}`, imageData: halves[i] } as never);
+    const ms = Math.round(performance.now() - t0);
+    if (!n.sentMap[i] || ms > 900 || r !== 'success') debug(`map ${i}: ${r} in ${ms} ms`);
+    n.sentMap[i] = key;
+  }
 }
 
 // ---------- music ----------
@@ -196,7 +318,10 @@ function render(screen: Screen): object {
     case 'todo': return todoPage(settings.todos);
     case 'music': return musicPage(state.music);
     case 'weather': return weatherPage(state.weather);
-    case 'alerts': return alertsPage(state.agenda, settings.reminders);
+    case 'alerts': return alertsPage(alertItems(state.agenda, settings.reminders));
+    case 'alert': return alertPage(screen.item);
+    case 'maps': return placesPage(settings.places);
+    case 'route': return routePage(navText());
     case 'notes': return notesPage(notesItems([], settings.notes), 'NOTES');
     case 'reminders': return notesPage(notesItems(settings.reminders, []), 'REMINDERS');
     case 'note': return notePage(screen.item);
@@ -245,12 +370,12 @@ async function upgrade(containerID: number, containerName: string, content: stri
 
 async function tickClock() {
   await checkReminders();
-  if (state.screen.kind === 'home') { homeChanged = true; await pump(); }
+  if (state.screen.kind === 'home') { dirty = true; await pump(); }
 }
 
 function openApp(i: number) {
   const app = APPS[i];
-  if (app.id === 'ask' || app.id === 'maps' || app.id === 'record') show({ kind: 'soon', app: app.id });
+  if (app.id === 'ask' || app.id === 'record') show({ kind: 'soon', app: app.id });
   else show({ kind: app.id });
   if (app.id === 'music') pollMusic(true);
 }
@@ -301,7 +426,7 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
       lastSwipe = now;
       const step = type === OsEventTypeList.SCROLL_BOTTOM_EVENT ? 1 : -1;
       state.selected = (state.selected + step + APPS.length) % APPS.length;
-      homeChanged = true;
+      dirty = true;
       pump();
       return;
     }
@@ -311,7 +436,39 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
     return;
   }
   if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
-    show(s.kind === 'note' ? { kind: s.back } : { kind: 'home' });
+    show(s.kind === 'note' ? { kind: s.back } : s.kind === 'alert' ? { kind: 'alerts' } : s.kind === 'route' ? { kind: 'maps' } : { kind: 'home' });
+    return;
+  }
+  if (s.kind === 'route' && nav) {
+    if (isTap(type)) { nav.whole = !nav.whole; nav.mapAt = 0; touch(); return; }
+    if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT || type === OsEventTypeList.SCROLL_TOP_EVENT) {
+      const now = Date.now();
+      if (now - lastSwipe < SWIPE_GAP_MS) return;
+      lastSwipe = now;
+      const step = type === OsEventTypeList.SCROLL_BOTTOM_EVENT ? 1 : -1;
+      nav.mode = maps.MODES[(maps.MODES.indexOf(nav.mode) + step + 3) % 3];
+      nav.route = null;
+      nav.problem = '';
+      nav.mapAt = 0;
+      state.settings.travel = nav.mode;
+      saveSettings(state.settings);
+      findRoute(nav, true);
+      touch();
+    }
+    return;
+  }
+  if (s.kind === 'maps' && e.listEvent && isTap(type)) {
+    const p = state.settings.places[e.listEvent.currentSelectItemIndex ?? 0];
+    if (p) startNav(p);
+    return;
+  }
+  if (s.kind === 'alerts' && e.listEvent && isTap(type)) {
+    const it = alertItems(state.agenda, state.settings.reminders)[e.listEvent.currentSelectItemIndex ?? 0];
+    if (it) show({ kind: 'alert', item: it });
+    return;
+  }
+  if (s.kind === 'alert' && s.item.reminderId && !e.listEvent && isTap(type)) {
+    finishReminder(s.item.reminderId, false).then(() => show({ kind: 'alerts' }));
     return;
   }
   if (s.kind === 'todo' && e.listEvent && isTap(type)) {
@@ -350,7 +507,7 @@ async function refresh() {
   if (weather) state.weather = weather;
   state.agenda = agenda ?? (state.settings.calendarUrl ? { ...sampleAgenda(), today: [{ time: '', title: 'Calendar link not working' }, { time: '', title: 'Check it on the phone.' }] } : sampleAgenda());
   setStatus(`Weather: ${weather ? clockText(new Date(), weather).split('  ').slice(2).join(' ') : 'unavailable'} · Calendar: ${agenda ? agenda.today.length + ' events' : state.settings.calendarUrl ? 'link not working. ' + agendaError : 'not connected'}`);
-  if (state.screen.kind === 'home') { homeChanged = true; await pump(); }
+  if (state.screen.kind === 'home') { dirty = true; await pump(); }
   else redrawIfShowing('calendar', 'weather', 'alerts');
 }
 
@@ -448,6 +605,51 @@ function renderNotes() {
   }
 }
 
+function renderPlaces() {
+  const ul = $('places');
+  ul.innerHTML = '';
+  if (!state.settings.places.length) ul.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'No places yet.' }));
+  for (const p of state.settings.places) {
+    ul.append(listRow(p.name, p.address, 'Remove', `Remove place "${p.name}"`, async () => {
+      state.settings.places = state.settings.places.filter(x => x.id !== p.id);
+      await saveSettings(state.settings);
+      renderPlaces();
+      redrawIfShowing('maps');
+    }));
+  }
+}
+
+function wirePlaces() {
+  renderPlaces();
+  $<HTMLFormElement>('placeForm').onsubmit = async ev => {
+    ev.preventDefault();
+    const name = $<HTMLInputElement>('placeName');
+    const address = $<HTMLInputElement>('placeAddress');
+    const found = $('placeFound');
+    const status = $('placeStatus');
+    if (!name.value.trim() || !address.value.trim()) { status.textContent = 'Fill in both the name and the address.'; return; }
+    found.innerHTML = '';
+    status.textContent = 'Searching…';
+    try {
+      const l = bridge ? await bridge.getAppLocation({ accuracy: AppLocationAccuracy.Low, timeoutMs: 4000 }).catch(() => null) : null;
+      const list = await maps.findPlaces(address.value.trim(), l ? toPos(l) : null);
+      status.textContent = list.length ? 'Which one is it?' : 'Nothing found. Add the city, or check the spelling.';
+      for (const f of list) {
+        found.append(listRow(f.address, '', 'Save', `Save ${f.address}`, async () => {
+          state.settings.places.push({ id: newId(), name: name.value.trim(), ...f });
+          await saveSettings(state.settings);
+          name.value = address.value = status.textContent = found.innerHTML = '';
+          renderPlaces();
+          redrawIfShowing('maps');
+        }));
+      }
+    } catch (err) {
+      status.textContent = 'The address search did not answer. Try again in a minute.';
+      debug('address search: ' + String(err));
+    }
+  };
+}
+
 function renderMusicStatus() {
   const el = $('musicStatus');
   if (!el) return;
@@ -470,6 +672,7 @@ async function setSpotify(clientId: string, refresh: string) {
 }
 
 function wirePhoneUi() {
+  wirePlaces();
   renderTodos();
   renderMusicStatus();
   $('redirectUri').textContent = REDIRECT;
@@ -580,6 +783,7 @@ async function main() {
   // few requests) and move the progress bar on our own in between.
   let n = 0;
   setInterval(() => {
+    if (nav && state.screen.kind === 'route') { if (!nav.route) findRoute(nav); touch(); }
     if (state.screen.kind !== 'music') return;
     if (++n % 5 === 0) pollMusic();
     else localMusicTick();

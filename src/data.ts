@@ -2,10 +2,16 @@
 // Phase 1: real clock, real weather (Open-Meteo, no key), to-dos you edit on the phone,
 // and your Google Calendar through a small Google Apps Script you own (optional).
 
+import type { Mode, Place } from './maps';
+
 export type Note = { id: string; title: string; body: string; created: number };
 export type Reminder = { id: string; text: string; at: string; done: boolean; shown: boolean }; // at: 'YYYY-MM-DDTHH:MM' local, or ''
 
+export type Email = { from: string; subject: string; text: string; time: string };
+
 export type Settings = {
+  places: Place[];
+  travel: Mode;
   calendarUrl: string; // Apps Script web-app URL, including ?key=...
   todos: string[];
   notes: Note[];
@@ -15,11 +21,13 @@ export type Settings = {
 };
 
 export type AgendaItem = { time: string; title: string };
-export type Agenda = { connected?: boolean; today: AgendaItem[]; tomorrow: string; unread: number | null };
+export type Agenda = { connected?: boolean; today: AgendaItem[]; tomorrow: string; unread: number | null; emails?: Email[] };
 export type DayWeather = { hi: number; lo: number; label: string; rain: number };
 export type Weather = { tempF: number; label: string; today?: DayWeather; tomorrow?: DayWeather };
 
 export const DEFAULT_SETTINGS: Settings = {
+  places: [],
+  travel: 'car',
   calendarUrl: '',
   todos: ['Add your to-dos on the phone screen'],
   notes: [],
@@ -74,13 +82,14 @@ export async function getAgenda(calendarUrl: string): Promise<Agenda | null> {
         : 'Google sent a page, not calendar data. Make a new deployment as a Web app.';
       return null;
     }
-    if (j.error === 'wrong key') { agendaError = 'Password does not match line 5 of the script (after key=).'; return null; }
+    if (j.error === 'wrong key') { agendaError = 'The password after key= does not match NOVA_CALENDAR_KEY in your script settings.'; return null; }
     if (!Array.isArray(j.today)) { agendaError = 'The script is not the NOVA code. Paste it in, save, then New deployment.'; return null; }
     return {
       connected: true,
       today: j.today.map((e: AgendaItem) => ({ time: String(e.time), title: String(e.title) })),
       tomorrow: String(j.tomorrow ?? ''),
       unread: typeof j.unread === 'number' ? j.unread : null,
+      emails: Array.isArray(j.emails) ? j.emails.map((m: any) => ({ from: String(m.from), subject: String(m.subject), text: String(m.text), time: String(m.time) })) : [],
     };
   } catch (e) {
     agendaError = 'Could not reach Google (' + (e instanceof Error ? e.message : String(e)) + ').';

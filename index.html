@@ -51,6 +51,22 @@
       </form>
     </section>
 
+    <section aria-labelledby="places-h">
+      <h2 id="places-h">Places (Maps)</h2>
+      <p class="muted">Save Home, Work or any address, then open Maps on your glasses. Saved places stay on this phone. To find addresses and routes, NOVA sends the address and your position to free OpenStreetMap services.</p>
+      <ul id="places"></ul>
+      <form id="placeForm" class="stack">
+        <label for="placeName" class="sr">Place name</label>
+        <input id="placeName" placeholder="Name, like Home" autocomplete="off">
+        <label for="placeAddress" class="sr">Address</label>
+        <input id="placeAddress" placeholder="Address or place, with the city" autocomplete="off">
+        <button type="submit">Find</button>
+      </form>
+      <p class="muted" id="placeStatus" role="status"></p>
+      <ul id="placeFound"></ul>
+      <p class="muted">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.</p>
+    </section>
+
     <section aria-labelledby="music-h">
       <h2 id="music-h">Music (Spotify)</h2>
       <p class="muted" id="musicStatus" role="status">Not connected.</p>
@@ -124,6 +140,7 @@
           <li>Deploy → New deployment → Web app. Execute as: Me. Who has access: Anyone.</li>
           <li>Copy the web app link, add <code>?key=</code> and your password to the end, and paste it above.</li>
         </ol>
+        <p><b>See who your unread emails are from (optional).</b> In Script properties, change <code>NOVA_CALENDAR_KEY</code> to a brand-new password, then add <code>NOVA_SHOW_EMAIL</code> with the value <code>yes</code>. Paste in the latest code, then Deploy → Manage deployments → pencil → New version → Deploy. Update the password in the link above. Anyone with that link could read those senders, subjects and first lines, so keep it private.</p>
       </div>
     </section>
 

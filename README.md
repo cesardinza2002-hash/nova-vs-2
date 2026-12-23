@@ -17,7 +17,9 @@ A personal heads-up assistant for the G2 glasses: a Home screen with a 5 x 3 gri
 | Weather | Live, from your phone's location (Open-Meteo, no account) |
 | To-do | Live, edited on the phone screen of the app |
 | Calendar + unread email count | Live once you set up `apps-script/Code.gs` (steps on the phone screen) |
-| Apps | Calendar, To-do, Notes, Reminders, Music, Weather and Alerts work; Ask, Maps and Record come in later builds |
+| Apps | Calendar, To-do, Notes, Reminders, Music, Weather, Alerts and Maps work; Ask and Record come in later builds |
+| Maps | Street map that follows you, next turn, distance, arrival time and speed, for walking, biking or driving. Places are saved on the phone. Uses free OpenStreetMap services (© OpenStreetMap contributors) |
+| Alerts | Overdue reminders, next event and unread emails; email senders only if you turn on `NOVA_SHOW_EMAIL` in the script |
 | Music (Spotify) | Player with cover art, progress, up next and controls (volume where Spotify allows it). Needs Spotify Premium and a free Spotify developer app (steps on the phone screen) |
 | Notes & reminders | Write them on the phone; read them in the Notes and Reminders apps; reminders pop up on the glasses at their time while NOVA is open |
 
