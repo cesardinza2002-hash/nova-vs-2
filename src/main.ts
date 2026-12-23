@@ -139,9 +139,9 @@ async function show(screen: Screen) {
 
 // Draws the whole page again later.
 function drawLater(ms: number) {
-  clearTimeout(retry);
-  retry = setTimeout(() => { pending ??= state.screen; pump(); }, ms);
+  retry ??= setTimeout(() => { retry = undefined; pending ??= state.screen; pump(); }, ms);
 }
+function dontDrawLater() { clearTimeout(retry); retry = undefined; }
 
 async function pump() {
   if (drawing || !bridge || away) return;
@@ -153,7 +153,7 @@ async function pump() {
       dirty = false;
       try {
         if (next) await draw(next);
-        if (pending || onGlasses !== state.screen) continue;
+        if (pending || misses || onGlasses !== state.screen) continue; // small changes only on a page that is really there
         if (state.screen.kind === 'home') await updateHome();
         else if (state.screen.kind === 'route') await updateRoute();
         else if (state.screen.kind === 'music') await updateMusic();
@@ -248,7 +248,7 @@ async function draw(screen: Screen) {
   if (screen.kind === 'music') { sentPlayer = playerText(state.music); sentArt = ''; pageArt = state.music.np?.coverUrl ?? ''; }
   const page = fitPage(render(screen));
   const meaning = rowsOf(screen);
-  clearTimeout(retry);
+  dontDrawLater();
   let ok = false, unsure = false;
   try { ok = await sendPage(page); } catch (err) {
     unsure = err instanceof NoAnswer;
@@ -703,7 +703,7 @@ function goAway() {
   away = true;
   awayAt = Date.now();
   show({ kind: 'home' }); // closes the app and Maps; drawn when NOVA is back
-  clearTimeout(retry);
+  dontDrawLater();
   clearTimeout(hiddenTimer);
   onGlasses = null;
   misses = textMisses = 0;
@@ -712,6 +712,7 @@ function goAway() {
 }
 function comeBack() {
   away = hidden = false;
+  onGlasses = null;
   show(state.screen);
   tickClock();
 }

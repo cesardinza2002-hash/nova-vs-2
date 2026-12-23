@@ -39,7 +39,8 @@ export function fitPage(p: any): any {
 export function readParts(text: string, foot: string): string[] {
   const whole = `${text}\n\n${foot}`;
   if (bytes(whole) <= MAX_TEXT) return [whole];
-  const lines = text.split('\n').flatMap(l => (l.trim() ? wrap(l, W - 24) : ['']));
+  // (Endless words are cut first: measuring a very long one takes seconds.)
+  const lines = text.split('\n').flatMap(l => (l.trim() ? wrap(l.replace(/\S{60}/gu, '$& '), W - 24) : ['']));
   const n = Math.ceil(lines.length / 8);
   return Array.from({ length: n }, (_, i) => `${lines.slice(i * 8, i * 8 + 8).join('\n')}\n${i + 1}/${n} Swipe   ${foot}`);
 }
@@ -315,11 +316,11 @@ export function musicPage(m: MusicState) {
 
 // ---------- Calendar (full day) and To-do pages ----------
 export function calendarParts(agenda: Agenda): string[] {
-  const w = inner(W) - 12;
+  const w = W - 28;
   const items = agenda.today.length ? agenda.today : [{ time: '', title: 'Nothing else today' }];
   const lines = ['CALENDAR · TODAY', ...items.map(e => pxTruncate(oneLine(e.title) && e.time ? `${e.time}  ${oneLine(e.title)}` : `       ${oneLine(e.title)}`, w))];
   if (agenda.tomorrow) lines.push('', pxTruncate(`TOMORROW  ${oneLine(agenda.tomorrow)}`, w));
-  return readParts(lines.join('\n'), 'Swipe: scroll   Double-tap: Home');
+  return readParts(lines.join('\n'), 'Double-tap: Home');
 }
 
 export function todoPage(todos: string[]) {
