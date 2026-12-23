@@ -1,5 +1,6 @@
 // Builds the glasses screens (576 x 288 px, 27 px line height, green text, brightness 0-4).
 import { pxTruncate, getTextWidth } from '@evenrealities/pretext';
+import { wrap } from './apps/translate-text';
 import type { Agenda, Weather, Note, Reminder } from './data';
 import type { Control, NowPlaying } from './spotify';
 import { mmss } from './spotify';
@@ -11,6 +12,38 @@ export const H = 288;
 const PAD = 4;
 const BORDER = 1;
 const inner = (w: number) => w - 2 * (PAD + BORDER);
+const oneLine = (t: string) => t.replace(/\s+/g, ' ').trim();
+
+// The glasses refuse a whole page if one text is longer than 999 bytes, or a list row longer than 63
+// (á and ● take 2 or 3 bytes). Last check before a page is sent, whatever app it comes from.
+export const MAX_TEXT = 999;
+const bytes = (t: string) => new TextEncoder().encode(t).length;
+export function cutBytes(t: string, max = MAX_TEXT): string {
+  if (t.length * 3 <= max || bytes(t) <= max) return t;
+  let out = '', n = 3; // room for the …
+  for (const c of t) { n += bytes(c); if (n > max) break; out += c; }
+  return out + '…';
+}
+export function fitPage(p: any): any {
+  return {
+    ...p,
+    ...(p.textObject ? { textObject: p.textObject.map((c: any) => ({ ...c, content: cutBytes(c.content) })) } : {}),
+    ...(p.listObject ? { listObject: p.listObject.map((c: any) => {
+      const itemName = c.itemContainer.itemName.slice(0, 20).map((t: string) => cutBytes(oneLine(t), 63) || ' ');
+      return { ...c, itemContainer: { ...c.itemContainer, itemName, itemCount: itemName.length } };
+    }) } : {}),
+  };
+}
+
+// Text to read. If it is too long for one box it is cut into screens, turned by swiping.
+export function readParts(text: string, foot: string): string[] {
+  const whole = `${text}\n\n${foot}`;
+  if (bytes(whole) <= MAX_TEXT) return [whole];
+  const lines = text.split('\n').flatMap(l => (l.trim() ? wrap(l, W - 24) : ['']));
+  const n = Math.ceil(lines.length / 8);
+  return Array.from({ length: n }, (_, i) => `${lines.slice(i * 8, i * 8 + 8).join('\n')}\n${i + 1}/${n} Swipe   ${foot}`);
+}
+export const readPage = (parts: string[], part = 0) => textPage(parts[Math.min(part, parts.length - 1)]);
 
 // Container ids (kept stable so text can be updated in place).
 export const ID = { status: 1, input: 2, labels: 3, tiles: 10, page: 20, notesList: 30, notesInfo: 31, note: 32, reminder: 33, bigArt: 40, controls: 41, player: 42, routeText: 50, mapTop: 51 };
@@ -87,7 +120,7 @@ function listPage(items: string[], info: string[]) {
     listObject: [{
       containerID: ID.notesList, containerName: 'list', xPosition: 0, yPosition: 0, width: 376, height: H,
       borderWidth: 1, borderColor: 4, borderRadius: 6, paddingLength: 6,
-      itemContainer: { itemCount: items.length, itemWidth: 356, isItemSelectBorderEn: 1, itemName: items.map(t => pxTruncate(t, 330)) },
+      itemContainer: { itemCount: items.length, itemWidth: 356, isItemSelectBorderEn: 1, itemName: items.map(t => pxTruncate(oneLine(t), 330)) },
       isEventCapture: 1,
     }],
     textObject: [{
@@ -119,7 +152,7 @@ export function alertsPage(items: AlertItem[]) {
   return listPage(items.map(i => i.label), ['ALERTS', '', `${items.length} waiting`, '', 'Tap: open', 'Double-tap:', 'Home']);
 }
 
-export const alertPage = (i: AlertItem) => textPage(`${i.detail}\n\n${i.reminderId ? 'Tap: mark done   ' : ''}Double-tap: back`);
+export const alertParts = (i: AlertItem) => readParts(i.detail, `${i.reminderId ? 'Tap: mark done   ' : ''}Double-tap: back`);
 
 // ---------- Maps ----------
 export function placesPage(places: Place[]) {
@@ -154,7 +187,7 @@ export function routeText(r: RouteInfo): string {
   } else lines.push('', r.problem || 'Finding the way…');
   lines.push(`${r.mode.toUpperCase()}  ·  ${r.speedMph} mph`);
   if (r.turn && r.problem) lines.push(`! ${r.problem}`);
-  return lines.map(l => pxTruncate(l, ROUTE_W - 12)).join('\n');
+  return lines.map(l => pxTruncate(oneLine(l), ROUTE_W - 12)).join('\n');
 }
 
 // ---------- Notes ----------
@@ -169,8 +202,8 @@ export function notesItems(reminders: Reminder[], notes: Note[]): NotesItem[] {
 const LIST_W = 300;
 function itemLabel(it: NotesItem): string {
   const w = LIST_W - 40;
-  if (it.kind === 'reminder') return pxTruncate(`● ${it.r.at ? whenText(it.r.at) + '  ' : ''}${it.r.text}`, w);
-  return pxTruncate(`□ ${it.n.title || it.n.body.split('\n')[0] || 'Untitled'}`, w);
+  if (it.kind === 'reminder') return pxTruncate(`● ${it.r.at ? whenText(it.r.at) + '  ' : ''}${oneLine(it.r.text)}`, w);
+  return pxTruncate(`□ ${oneLine(it.n.title || it.n.body.trim().split('\n')[0]) || 'Untitled'}`, w);
 }
 
 export function notesPage(items: NotesItem[], title: 'NOTES' | 'REMINDERS') {
@@ -199,26 +232,23 @@ export function notesPage(items: NotesItem[], title: 'NOTES' | 'REMINDERS') {
   };
 }
 
-export function notePage(it: NotesItem) {
-  const text = it.kind === 'note'
-    ? `${it.n.title || 'Note'}\n${'─'.repeat(12)}\n${it.n.body}\n\nDouble-tap: back`
-    : `REMINDER${it.r.at ? '  ·  ' + whenText(it.r.at) : ''}\n${'─'.repeat(12)}\n${it.r.text}\n\nTap: mark done   Double-tap: back`;
-  return {
-    containerTotalNum: 1,
-    textObject: [{
-      containerID: ID.note, containerName: 'note', xPosition: 0, yPosition: 0, width: W, height: H, ...box, paddingLength: 12,
-      content: text, isEventCapture: 1,
-    }],
-  };
+export function noteParts(it: NotesItem): string[] {
+  return it.kind === 'note'
+    ? readParts(`${it.n.title || 'Note'}\n${'─'.repeat(12)}\n${it.n.body}`, 'Double-tap: back')
+    : readParts(`REMINDER${it.r.at ? '  ·  ' + whenText(it.r.at) : ''}\n${'─'.repeat(12)}\n${it.r.text}`, 'Tap: mark done   Double-tap: back');
 }
 
 export function reminderPopup(r: Reminder, micOn = false) {
+  // At most 4 lines of text, so what a tap does is always in sight.
+  const all = wrap(oneLine(r.text), W - 96 - 28);
+  const text = all.length > 4 ? [...all.slice(0, 3), pxTruncate(all.slice(3).join(' '), W - 96 - 28)] : all;
+  const height = 126 + (text.length + 1 + +micOn) * 27;
   return {
     containerTotalNum: 1,
     textObject: [{
-      containerID: ID.reminder, containerName: 'reminder', xPosition: 48, yPosition: 54, width: W - 96, height: 180,
+      containerID: ID.reminder, containerName: 'reminder', xPosition: 48, yPosition: Math.floor((H - height) / 2), width: W - 96, height,
       borderWidth: 2, borderColor: 4, borderRadius: 10, paddingLength: 12,
-      content: `● REMINDER  ${whenText(r.at)}\n\n${r.text}\n\nTap: done   Double-tap: snooze 10 min${micOn ? '\n● The microphone is on' : ''}`, isEventCapture: 1,
+      content: `● REMINDER  ${whenText(r.at)}\n\n${text.join('\n')}\n\nTap: done   Double-tap: snooze 10 min${micOn ? '\n● The microphone is on' : ''}`, isEventCapture: 1,
     }],
   };
 }
@@ -234,12 +264,13 @@ export const controlsFor = (np: NowPlaying | null): [string, Control][] => [
 function bar(np: NowPlaying, width: number): string {
   const n = Math.max(6, Math.floor(width / Math.max(1, getTextWidth('■'))) - 1);
   const filled = np.durationMs ? Math.round((np.progressMs / np.durationMs) * n) : 0;
-  return '■'.repeat(filled) + '□'.repeat(n - filled);
+  return '■'.repeat(Math.min(n, filled)) + '□'.repeat(Math.max(0, n - filled)); // Spotify may report a moment past the end
 }
 
 export function playerText(m: MusicState): string {
   const w = inner(W - 152);
-  if (!m.np) return ['MUSIC', '', m.error || 'Nothing playing.', 'Start music in Spotify on your phone,', 'then come back here.', '', 'Double-tap: Home'].map(l => pxTruncate(l, w)).join('\n');
+  if (!m.np && m.error) return ['MUSIC', '', ...wrap(m.error, w), '', 'Double-tap: Home'].join('\n');
+  if (!m.np) return ['MUSIC', '', 'Nothing playing.', 'Start music in Spotify on your phone,', 'then come back here.', '', 'Double-tap: Home'].map(l => pxTruncate(l, w)).join('\n');
   const np = m.np;
   const left = mmss(np.progressMs);
   const right = mmss(np.durationMs);
@@ -283,16 +314,12 @@ export function musicPage(m: MusicState) {
 }
 
 // ---------- Calendar (full day) and To-do pages ----------
-export function calendarPage(agenda: Agenda) {
-  const w = inner(W);
+export function calendarParts(agenda: Agenda): string[] {
+  const w = inner(W) - 12;
   const items = agenda.today.length ? agenda.today : [{ time: '', title: 'Nothing else today' }];
-  const lines = ['CALENDAR · TODAY', ...items.map(e => pxTruncate(e.time ? `${e.time}  ${e.title}` : `       ${e.title}`, w))];
-  if (agenda.tomorrow) lines.push('', pxTruncate(`TOMORROW  ${agenda.tomorrow}`, w));
-  lines.push('', 'Swipe: scroll   Double-tap: Home');
-  return {
-    containerTotalNum: 1,
-    textObject: [{ containerID: ID.page, containerName: 'page', xPosition: 0, yPosition: 0, width: W, height: H, ...box, paddingLength: 10, content: lines.join('\n'), isEventCapture: 1 }],
-  };
+  const lines = ['CALENDAR · TODAY', ...items.map(e => pxTruncate(oneLine(e.title) && e.time ? `${e.time}  ${oneLine(e.title)}` : `       ${oneLine(e.title)}`, w))];
+  if (agenda.tomorrow) lines.push('', pxTruncate(`TOMORROW  ${oneLine(agenda.tomorrow)}`, w));
+  return readParts(lines.join('\n'), 'Swipe: scroll   Double-tap: Home');
 }
 
 export function todoPage(todos: string[]) {
@@ -308,7 +335,7 @@ export function todoPage(todos: string[]) {
     listObject: [{
       containerID: ID.notesList, containerName: 'todo-list', xPosition: 0, yPosition: 0, width: LIST_W, height: H,
       borderWidth: 1, borderColor: 4, borderRadius: 6, paddingLength: 6,
-      itemContainer: { itemCount: Math.min(todos.length, 20), itemWidth: LIST_W - 20, isItemSelectBorderEn: 1, itemName: todos.slice(0, 20).map(t => pxTruncate(`□ ${t}`, LIST_W - 40)) },
+      itemContainer: { itemCount: Math.min(todos.length, 20), itemWidth: LIST_W - 20, isItemSelectBorderEn: 1, itemName: todos.slice(0, 20).map(t => pxTruncate(`□ ${oneLine(t)}`, LIST_W - 40)) },
       isEventCapture: 1,
     }],
     textObject: [{

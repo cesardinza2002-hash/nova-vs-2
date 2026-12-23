@@ -25,9 +25,11 @@ function doGet(e) {
 
   const today = cal.getEvents(start, end)
     .filter(ev => ev.isAllDayEvent() || ev.getEndTime() > now)
-    .map(ev => ({ time: ev.isAllDayEvent() ? 'ALL' : fmt(ev.getStartTime()), title: ev.getTitle() }));
+    // Began yesterday and still going (a night shift): 00:00, or it would look like it is yet to come.
+    .map(ev => ({ time: ev.isAllDayEvent() ? 'ALL' : ev.getStartTime() < start ? '00:00' : fmt(ev.getStartTime()), title: ev.getTitle() }));
 
-  const next = cal.getEvents(end, end2)[0];
+  // Skips what only runs on past midnight from today.
+  const next = cal.getEvents(end, end2).filter(ev => ev.isAllDayEvent() || ev.getStartTime() >= end)[0];
   const tomorrow = next ? (next.isAllDayEvent() ? '' : fmt(next.getStartTime()) + ' ') + next.getTitle() : '';
 
   let unread = null;
@@ -37,9 +39,10 @@ function doGet(e) {
   if (props.getProperty('NOVA_SHOW_EMAIL') === 'yes') {
     try {
       emails = GmailApp.search('in:inbox is:unread newer_than:7d', 0, 8).map(t => {
-        const m = t.getMessages().pop();
+        const all = t.getMessages();
+        const m = all.filter(x => x.isUnread()).pop() || all[all.length - 1];
         return {
-          from: m.getFrom().replace(/\s*<.*>$/, '').replace(/"/g, ''),
+          from: m.getFrom().replace(/\s*<.*>$/, '').replace(/"/g, '') || m.getFrom().replace(/[<>]/g, ''),
           subject: m.getSubject() || '(no subject)',
           text: m.getPlainBody().replace(/\s+/g, ' ').trim().slice(0, 300),
           time: Utilities.formatDate(m.getDate(), tz, 'dd MMM HH:mm'),

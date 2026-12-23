@@ -77,6 +77,7 @@ export async function tileBytes(tile: number, selected: number, live: Live): Pro
   APPS.forEach((a, i) => { if (onTile(tile, i)) { const p = centre(i); paintIcon(g, a.id, p.x, p.y, i === selected, live); } });
   const png: Blob = await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('icon image'))), 'image/png'));
   const bytes = Array.from(new Uint8Array(await png.arrayBuffer()));
+  if (cache.size > 80) cache.clear(); // the date and the Alerts count keep making new ones
   cache.set(key, bytes);
   return bytes;
 }

@@ -11,7 +11,7 @@ import { decodeBackup, encodeBackup, merge } from './backup';
 
 export type Core = {
   settings(): Settings;                            // live object
-  save(): Promise<void>;
+  save(): Promise<boolean>;                        // false: not saved (NOVA shows that at the top of the phone screen)
   inApp: boolean;                                  // false in an ordinary web browser
   data(): { agenda: Agenda; weather: Weather | null };
   music(): MusicState;
@@ -90,6 +90,21 @@ export function setLink(is: 'on' | 'off' | 'browser') {
   $('linkHelp').hidden = is !== 'off';
   $('linkHelp').textContent = 'Check in the Even app that your glasses are connected. Then close NOVA and open it again.';
 }
+
+// Shown over everything until saving works again. '' when all is well.
+export function saveProblem(text: string) {
+  let el = document.getElementById('saveProblem');
+  if (!el) {
+    if (!text) return;
+    el = Object.assign(document.createElement('p'), { id: 'saveProblem' });
+    el.setAttribute('role', 'alert');
+    el.style.cssText = 'position:sticky;top:0;z-index:5;margin:8px 0;padding:12px;border:1px solid #ffb84d;border-radius:12px;background:#2b1d05;color:#ffd9a0';
+    document.querySelector('main')!.prepend(el);
+  }
+  el.hidden = !text;
+  el.textContent = text;
+}
+const NOT_SAVED = 'Not saved yet. See the message at the top.';
 
 // ---------- tabs ----------
 const TABS = ['today', 'apps', 'setup'] as const;
@@ -259,9 +274,9 @@ function wireToday() {
     if (todos.length === 1 && todos[0] === DEFAULT_SETTINGS.todos[0]) todos.length = 0;
     todos.push(v);
     input('todoInput').value = '';
-    await core.save();
+    const ok = await core.save();
     renderTodos();
-    say('todoSay', `Added: ${short(v)}`, 'ok');
+    say('todoSay', ok ? `Added: ${short(v)}` : NOT_SAVED, ok ? 'ok' : 'warn');
     core.changed('todo');
   };
   $<HTMLFormElement>('reminderForm').onsubmit = async ev => {
@@ -272,9 +287,9 @@ function wireToday() {
     if (at && new Date(at).getTime() <= Date.now()) { say('reminderSay', 'That time has already passed. Choose a later one.', 'warn'); return; }
     core.settings().reminders.push({ id: newId(), text, at, done: false, shown: false });
     input('reminderText').value = input('reminderAt').value = '';
-    await core.save();
+    const ok = await core.save();
     renderReminders();
-    say('reminderSay', at ? `Added for ${when(at)}.` : 'Added without a time.', 'ok');
+    say('reminderSay', !ok ? NOT_SAVED : at ? `Added for ${when(at)}.` : 'Added without a time.', ok ? 'ok' : 'warn');
     core.changed('reminders', 'alerts');
   };
   $('noteCancel').onclick = () => { editNote(''); say('noteSay', ''); };
@@ -287,9 +302,9 @@ function wireToday() {
     if (old) Object.assign(old, { title, body });
     else core.settings().notes.push({ id: newId(), title, body, created: Date.now() });
     editNote('');
-    await core.save();
+    const ok = await core.save();
     renderNotes();
-    say('noteSay', 'Saved.', 'ok');
+    say('noteSay', ok ? 'Saved.' : NOT_SAVED, ok ? 'ok' : 'warn');
     core.changed('notes');
   };
 }
@@ -313,11 +328,11 @@ function wirePlaces() {
         text: 'Save', label: `Save ${f.address}`,
         run: async () => {
           core.settings().places.push({ id: newId(), name, ...f });
-          await core.save();
+          const ok = await core.save();
           $('placeFound').replaceChildren();
           input('placeName').value = input('placeAddress').value = '';
           renderPlaces();
-          say('placeStatus', `Saved ${short(name)}.`, 'ok');
+          say('placeStatus', ok ? `Saved ${short(name)}.` : NOT_SAVED, ok ? 'ok' : 'warn');
           $('places-h').focus({ preventScroll: true });
           core.changed('maps');
         },
@@ -523,8 +538,7 @@ function wireSetup() {
     }
     input('serverUrl').value = url;
     Object.assign(core.settings(), { serverUrl: url, serverToken: token });
-    await core.save();
-    say('serverSay', 'Saved. Testing…');
+    say('serverSay', await core.save() ? 'Saved. Testing…' : 'Testing…');
     await testServer();
     say('serverSay', server.is === 'ok' ? 'Connected. To test your Anthropic key too, open Apps and type a question under Ask Claude.' : server.text, server.is);
     if (server.is === 'ok' && !/\.workers\.dev$/.test(new URL(url).hostname)) say('serverSay', 'Connected here. The installed version of NOVA only allows addresses that end in workers.dev, so use that one there.', 'warn');
@@ -559,8 +573,7 @@ function wireSetup() {
     core.settings().calendarUrl = `${link}?key=${encodeURIComponent(key)}`;
     input('calendarUrl').value = link;
     input('calendarKey').value = key;
-    await core.save();
-    say('calSay', 'Saved. Testing…');
+    say('calSay', await core.save() ? 'Saved. Testing…' : 'Testing…');
     calendarBusy = true;
     renderSetup();
     await core.refresh();
@@ -707,12 +720,12 @@ function wireBackup() {
     Object.assign(core.settings(), merge(core.settings(), found)); // same object: the apps hold on to it
     done();
     $('undo').hidden = true; // it belonged to the old lists
-    await core.save();
+    const ok = await core.save();
     core.micChanged();
     if (spotify) await core.setSpotify(core.settings().spotifyClientId, spotify);
     renderAll();
     core.mountApps();
-    say('restoreSay', 'Done. Your settings are here now.', 'ok');
+    say('restoreSay', ok ? 'Done. Your settings are here now.' : NOT_SAVED, ok ? 'ok' : 'warn');
     core.changed('todo', 'reminders', 'alerts', 'notes', 'maps');
     calendarBusy = true;
     renderSetup();

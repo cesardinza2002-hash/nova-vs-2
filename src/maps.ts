@@ -34,9 +34,11 @@ const flat = (p: P, o: P): P => [(p[0] - o[0]) * M * Math.cos(o[1] * Math.PI / 1
 export const metres = (a: P, b: P) => Math.hypot(...flat(a, b));
 
 // Closest point on the route: how far off it we are, and how far along.
-export function locate(route: Route, pos: Pos): { off: number; along: number } {
+// from = how far along we were. Where the route crosses itself or comes back on the same road, the part
+// near there wins; a part far away must be clearly closer (40 m).
+export function locate(route: Route, pos: Pos, from: number): { off: number; along: number } {
   const here: P = [pos.lon, pos.lat];
-  let best = { off: Infinity, along: 0 };
+  let best = { off: Infinity, along: 0 }, least = Infinity;
   for (let i = 0; i + 1 < route.line.length; i++) {
     const a = flat(route.line[i], here);
     const b = flat(route.line[i + 1], here);
@@ -44,7 +46,10 @@ export function locate(route: Route, pos: Pos): { off: number; along: number } {
     const len2 = dx * dx + dy * dy;
     const t = len2 ? Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / len2)) : 0;
     const off = Math.hypot(a[0] + t * dx, a[1] + t * dy);
-    if (off < best.off) best = { off, along: route.along[i] + t * (route.along[i + 1] - route.along[i]) };
+    if (off >= least) continue;
+    const along = route.along[i] + t * (route.along[i + 1] - route.along[i]);
+    const cost = off + Math.min(40, Math.max(0, Math.abs(along - from) - 30) * 0.1);
+    if (cost < least) { least = cost; best = { off, along }; }
   }
   return best;
 }
@@ -80,7 +85,8 @@ function turnText(m: any): string {
     case 'merge': return `${arrow} Merge`;
     case 'on ramp': return `${arrow} Take the ramp`;
     case 'off ramp': return `${arrow} Take the exit`;
-    case 'fork': return `${arrow} Keep ${/left/.test(dir) ? 'left' : 'right'}`;
+    case 'fork': return `${arrow} Keep ${/left/.test(dir) ? 'left' : /right/.test(dir) ? 'right' : 'straight'}`;
+    case 'exit roundabout': case 'exit rotary': return '↑ Leave the roundabout';
   }
   if (dir === 'uturn') return '↓ U-turn';
   if (!dir || dir === 'straight') return '↑ Continue';

@@ -29,10 +29,26 @@ let auth: SpotifyAuth = { clientId: '', refreshToken: '' };
 export let spotifyError = '';
 
 export function useAuth(a: SpotifyAuth, saveRefresh: (rt: string) => void) {
-  if (a.refreshToken !== auth.refreshToken || a.clientId !== auth.clientId) access = { token: '', expires: 0 };
+  if (a.refreshToken !== auth.refreshToken || a.clientId !== auth.clientId) {
+    access = { token: '', expires: 0 };
+    last = { np: null, at: 0 };
+    lastQueue = { id: '', next: '' };
+    spotifyError = '';
+  }
   auth = a;
   onNewRefresh = saveRefresh;
 }
+
+// A request that never answers must not block the ones after it.
+async function get(url: string, o: RequestInit = {}, ms = 12000): Promise<Response> {
+  const stop = new AbortController();
+  const t = setTimeout(() => stop.abort(), ms);
+  try {
+    const r = await fetch(url, { ...o, signal: stop.signal });
+    return new Response(r.status === 204 ? null : await r.text(), { status: r.status, headers: r.headers });
+  } catch { throw new Error(NO_ANSWER); } finally { clearTimeout(t); }
+}
+const NO_ANSWER = 'Spotify did not answer. Check the internet on your phone.';
 
 const b64url = (buf: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
@@ -55,7 +71,7 @@ export async function finishLogin(): Promise<SpotifyAuth | { error: string } | n
   if (err) return { error: err === 'access_denied' ? 'You tapped Cancel on Spotify.' : `Spotify said: ${err}` };
   const saved = JSON.parse(localStorage.getItem('nova.spotify.pkce') || 'null');
   localStorage.removeItem('nova.spotify.pkce');
-  if (!saved) return { error: 'Sign-in started somewhere else. Tap Connect again.' };
+  if (!saved) return { error: 'Sign-in started somewhere else. Tap Connect Spotify again.' };
   const r = await fetch(`${AUTH}/api/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -79,13 +95,13 @@ function token(): Promise<string> {
 async function renew(): Promise<string> {
   const mine = auth;
   if (!auth.clientId || !auth.refreshToken) throw new Error('not connected');
-  const r = await fetch(`${AUTH}/api/token`, {
+  const r = await get(`${AUTH}/api/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: auth.refreshToken, client_id: auth.clientId }),
-  });
+  }, 30000); // patient: giving up may lose the new renewal key
   const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.access_token) throw new Error(j.error === 'invalid_grant' ? 'Spotify sign-in expired. Tap Connect again.' : `Spotify token error (${j.error || r.status})`);
+  if (!r.ok || !j.access_token) throw new Error(j.error === 'invalid_grant' ? 'Spotify sign-in expired. On your phone, tap Connect Spotify.' : `Spotify token error (${j.error || r.status})`);
   if (auth !== mine) throw new Error('not connected'); // disconnected meanwhile
   access = { token: j.access_token, expires: Date.now() + (j.expires_in - 60) * 1000 };
   if (j.refresh_token && j.refresh_token !== auth.refreshToken) {
@@ -102,9 +118,10 @@ let backoffSec = 60;
 const slowMsg = () => `Spotify asked NOVA to slow down. Trying again in ${Math.max(1, Math.ceil((pausedUntil - Date.now()) / 60000))} min.`;
 export const isSlowedDown = () => Date.now() < pausedUntil;
 
-async function api(path: string, method = 'GET'): Promise<any> {
+const NOT_NOW = 'Spotify does not allow that right now.';
+async function api(path: string, method = 'GET', again = true): Promise<any> {
   if (isSlowedDown()) throw new Error(slowMsg());
-  const r = await fetch(API + path, { method, headers: { Authorization: `Bearer ${await token()}` } });
+  const r = await get(API + path, { method, headers: { Authorization: `Bearer ${await token()}` } });
   if (r.status === 429) {
     const ra = Number(r.headers.get('Retry-After'));
     const secs = ra > 0 ? ra : backoffSec;
@@ -115,7 +132,10 @@ async function api(path: string, method = 'GET'): Promise<any> {
   }
   backoffSec = 60;
   if (r.status === 204) return null;
-  if (r.status === 401) access = { token: '', expires: 0 }; // sign in afresh on the next try
+  if (r.status === 401) { // sign in afresh and try once more
+    access = { token: '', expires: 0 };
+    if (again) return api(path, method, false);
+  }
   if (!r.ok) {
     const err = (await r.json().catch(() => null))?.error ?? {};
     const reason = `${err.reason ?? ''} ${err.message ?? ''}`;
@@ -123,6 +143,8 @@ async function api(path: string, method = 'GET'): Promise<any> {
     if (r.status === 403 && /volume/i.test(reason)) throw new Error('Use the volume buttons on your phone.');
     if (r.status === 403 && /regist/i.test(reason)) throw new Error('Add your email in Spotify: User Management.');
     if (r.status === 404 && method !== 'GET') throw new Error('Open Spotify on your phone and play something first.');
+    if (r.status === 403 && /restrict/i.test(reason)) throw new Error(NOT_NOW);
+    if (r.status >= 500) throw new Error('Spotify has a problem right now.');
     throw new Error(`Spotify error ${r.status}${err.message ? ': ' + err.message : ''}`);
   }
   // Button presses may answer with something that isn't JSON even when they worked.
@@ -159,14 +181,17 @@ export function estimate(): NowPlaying | null {
 export async function nowPlaying(): Promise<NowPlaying | null> {
   const np = await fetchNowPlaying();
   if (np) last = { np, at: Date.now() };
-  else if (!isSlowedDown()) last = { np: null, at: Date.now() };
-  return np ?? (isSlowedDown() ? estimate() : null);
+  // Only a short failure: keep showing the song, for up to 5 minutes.
+  else if (isSlowedDown() || (/answer|right now/.test(spotifyError) && Date.now() - last.at < 5 * 60_000)) return estimate();
+  else last = { np: null, at: Date.now() };
+  return np;
 }
 
 async function fetchNowPlaying(): Promise<NowPlaying | null> {
   spotifyError = '';
   try {
     const p = await api('/me/player?additional_types=episode');
+    if (p?.currently_playing_type === 'ad') return { isPlaying: !!p.is_playing, title: 'Advertisement', artist: 'Your music comes back after it.', context: '', progressMs: 0, durationMs: 0, volume: p.device?.volume_percent ?? null, canSetVolume: false, device: p.device?.name ?? '', coverUrl: '', upNext: '' };
     if (!p || !p.item) return null;
     const it = p.item;
     const artist = it.artists ? it.artists.map((a: any) => a.name).join(', ') : it.show?.name ?? '';
@@ -177,7 +202,7 @@ async function fetchNowPlaying(): Promise<NowPlaying | null> {
       try {
         const q = await api('/me/player/queue');
         const n = q?.queue?.[0];
-        if (n) lastQueue.next = `${n.name}${n.artists ? ' · ' + n.artists[0].name : ''}`;
+        if (n) lastQueue.next = `${n.name}${n.artists?.[0] ? ' · ' + n.artists[0].name : ''}`;
       } catch { /* queue is optional */ }
     }
     return {
@@ -201,13 +226,26 @@ async function fetchNowPlaying(): Promise<NowPlaying | null> {
 
 export type Control = 'toggle' | 'next' | 'prev' | 'volUp' | 'volDown';
 export async function control(c: Control, np: NowPlaying | null): Promise<string> {
+  // What we expect now, until the next check. Without it a quick second press would do the same thing again.
+  const expect = (change: Partial<NowPlaying>) => { const e = estimate(); if (e) last = { np: { ...e, ...change }, at: Date.now() }; };
   try {
-    if (c === 'toggle') await api(np?.isPlaying ? '/me/player/pause' : '/me/player/play', 'PUT');
+    if (c === 'toggle') {
+      let play = !np?.isPlaying;
+      const send = () => api(play ? '/me/player/play' : '/me/player/pause', 'PUT');
+      try { await send(); } catch (e) {
+        // It was started or paused on the phone since the last check: do the other.
+        if (!np || (e as Error).message !== NOT_NOW) throw e;
+        play = !play;
+        await send();
+      }
+      expect({ isPlaying: play });
+    }
     if (c === 'next') { await api('/me/player/next', 'POST'); lastQueue.id = ''; }
     if (c === 'prev') { await api('/me/player/previous', 'POST'); lastQueue.id = ''; }
     if (c === 'volUp' || c === 'volDown') {
       const v = Math.max(0, Math.min(100, (np?.volume ?? 50) + (c === 'volUp' ? 10 : -10)));
       await api(`/me/player/volume?volume_percent=${v}`, 'PUT');
+      expect({ volume: v });
     }
     return '';
   } catch (e) {

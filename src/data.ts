@@ -47,11 +47,22 @@ export const newId = () => Date.now().toString(36) + Math.random().toString(36).
 const TAMPA = { latitude: 27.95, longitude: -82.46 };
 
 const WMO: Record<number, string> = {
-  0: 'clear', 1: 'mostly clear', 2: 'partly cloudy', 3: 'cloudy',
+  0: 'clear', 1: 'mostly clear', 2: 'partly cloudy', 3: 'cloudy', 56: 'icy drizzle', 57: 'icy drizzle', 66: 'icy rain', 67: 'icy rain',
+  71: 'light snow', 73: 'snow', 75: 'heavy snow', 77: 'snow', 85: 'snow showers', 86: 'snow showers',
   45: 'fog', 48: 'fog', 51: 'drizzle', 53: 'drizzle', 55: 'drizzle',
   61: 'rain', 63: 'rain', 65: 'heavy rain', 80: 'showers', 81: 'showers', 82: 'storms',
   95: 'thunderstorm', 96: 'thunderstorm', 99: 'thunderstorm',
 };
+
+// Gives up after a while, so a bad connection cannot leave NOVA waiting for ever.
+async function getText(url: string, ms: number): Promise<{ status: number; ok: boolean; text: string }> {
+  const stop = new AbortController();
+  const t = setTimeout(() => stop.abort(), ms);
+  try {
+    const r = await fetch(url, { redirect: 'follow', signal: stop.signal });
+    return { status: r.status, ok: r.ok, text: await r.text() };
+  } catch (e) { throw stop.signal.aborted ? new Error('no answer') : e; } finally { clearTimeout(t); }
+}
 
 export async function getWeather(coords?: { latitude: number; longitude: number }): Promise<Weather | null> {
   const { latitude, longitude } = coords ?? TAMPA;
@@ -59,9 +70,9 @@ export async function getWeather(coords?: { latitude: number; longitude: number 
     `&current=temperature_2m,weather_code&temperature_unit=fahrenheit` +
     `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=2&timezone=auto`;
   try {
-    const r = await fetch(url);
+    const r = await getText(url, 15000);
     if (!r.ok) return null;
-    const j = await r.json();
+    const j = JSON.parse(r.text);
     const day = (i: number): DayWeather | undefined => j.daily?.time?.[i] ? {
       hi: Math.round(j.daily.temperature_2m_max[i]), lo: Math.round(j.daily.temperature_2m_min[i]),
       label: WMO[j.daily.weather_code[i]] ?? '', rain: Math.round(j.daily.precipitation_probability_max[i] ?? 0),
@@ -78,9 +89,9 @@ export async function getAgenda(calendarUrl: string): Promise<Agenda | null> {
   agendaError = '';
   if (!calendarUrl) return null;
   try {
-    const r = await fetch(calendarUrl, { redirect: 'follow' });
+    const r = await getText(calendarUrl, 40000); // Google scripts can be slow, more so with email details
     if (!r.ok) { agendaError = `Google answered ${r.status}. Check the link is the /exec one.`; return null; }
-    const text = await r.text();
+    const { text } = r;
     let j: any;
     try { j = JSON.parse(text); } catch {
       agendaError = /sign ?in|accounts\.google/i.test(text)
@@ -88,8 +99,8 @@ export async function getAgenda(calendarUrl: string): Promise<Agenda | null> {
         : 'Google sent a page, not calendar data. Make a new deployment as a Web app.';
       return null;
     }
-    if (j.error === 'wrong key') { agendaError = 'The calendar password does not match NOVA_CALENDAR_KEY in your Google script.'; return null; }
-    if (!Array.isArray(j.today)) { agendaError = 'The script is not the NOVA code. Paste it in, save, then New deployment.'; return null; }
+    if (j?.error === 'wrong key') { agendaError = 'The calendar password does not match NOVA_CALENDAR_KEY in your Google script.'; return null; }
+    if (!Array.isArray(j?.today)) { agendaError = 'The script is not the NOVA code. Paste it in, save, then New deployment.'; return null; }
     return {
       connected: true,
       today: j.today.map((e: AgendaItem) => ({ time: String(e.time), title: String(e.title) })),
