@@ -1,8 +1,8 @@
 import { waitForEvenAppBridge, OsEventTypeList, AppLocationAccuracy, StartUpPageCreateResult } from '@evenrealities/even_hub_sdk';
 import type { AppLocation, EvenAppBridge } from '@evenrealities/even_hub_sdk';
-import { DEFAULT_SETTINGS, newId, agendaError, getAgenda, getWeather, sampleAgenda } from './data';
+import { DEFAULT_SETTINGS, newId, getAgenda, getWeather, sampleAgenda } from './data';
 import type { Agenda, Reminder, Settings, Weather } from './data';
-import { homePage, statusText, calendarPage, todoPage, weatherPage, alertsPage, alertPage, alertItems, placesPage, routePage, routeText, DAYS, clockText, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, controlsFor, BIG_ART } from './glasses';
+import { homePage, statusText, calendarPage, todoPage, weatherPage, alertsPage, alertPage, alertItems, placesPage, routePage, routeText, DAYS, ID, notesItems, notesPage, notePage, reminderPopup, musicPage, playerText, controlsFor, BIG_ART } from './glasses';
 import type { AlertItem, NotesItem, MusicState } from './glasses';
 import { APPS, ROWS, TILES, labelRow, tileBytes, tileKey, hasSelected } from './grid';
 import type { AppId } from './grid';
@@ -14,8 +14,9 @@ import makeTranslate from './apps/translate';
 import makeBriefing from './apps/briefing';
 import * as maps from './maps';
 import type { Mode, Place, Pos, Route } from './maps';
-import { useAuth, startLogin, finishLogin, nowPlaying, estimate, isSlowedDown, control, coverBytes, spotifyError, REDIRECT } from './spotify';
+import { useAuth, finishLogin, nowPlaying, estimate, isSlowedDown, control, coverBytes, spotifyError } from './spotify';
 import type { Control } from './spotify';
+import { dataChanged, debug, insideEvenApp, renderMusicStatus, renderNotes, renderReminders, renderTodos, setLink, spotifyReturned, startPhone } from './phone';
 
 // Apps that live in their own file (see app.ts).
 type ModuleId = 'ask' | 'record' | 'translate' | 'briefing';
@@ -155,7 +156,8 @@ async function draw(screen: Screen) {
   if (!state.started) {
     const r = await bridge.createStartUpPageContainer(page as never);
     state.started = r === StartUpPageCreateResult.success;
-    log(`glasses page created: ${state.started ? 'ok' : 'failed (' + r + ')'}`);
+    setLink(state.started ? 'on' : 'off');
+    debug(`glasses page created: ${state.started ? 'ok' : 'failed (' + r + ')'}`);
   } else {
     const ok = await bridge.rebuildPageContainer(page as never);
     if (!ok) debug(`redraw failed: ${screen.kind}`);
@@ -601,159 +603,13 @@ async function refresh() {
   const [weather, agenda] = await Promise.all([getWeather(coords), getAgenda(state.settings.calendarUrl)]);
   if (weather) state.weather = weather;
   state.agenda = agenda ?? (state.settings.calendarUrl ? { ...sampleAgenda(), today: [{ time: '', title: 'Calendar link not working' }, { time: '', title: 'Check it on the phone.' }] } : sampleAgenda());
-  setStatus(`Weather: ${weather ? clockText(new Date(), weather).split('  ').slice(2).join(' ') : 'unavailable'} · Calendar: ${agenda ? agenda.today.length + ' events' : state.settings.calendarUrl ? 'link not working. ' + agendaError : 'not connected'}`);
+  dataChanged(bridge ? !!coords : undefined);
   if (state.screen.kind === 'home') { dirty = true; await pump(); }
   else redrawIfShowing('calendar', 'weather', 'alerts');
 }
 
-// ---------- phone screen ----------
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-function log(msg: string) { const el = $('log'); if (el) el.textContent = msg; debug(msg); }
-const debugLines: string[] = [];
-function debug(msg: string) {
-  const t = new Date();
-  debugLines.unshift(`${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')}  ${msg}`);
-  debugLines.length = Math.min(debugLines.length, 25);
-  const el = document.getElementById('debugLog');
-  if (el) el.textContent = debugLines.join('\n');
-}
-window.addEventListener('error', e => debug('error: ' + e.message));
-window.addEventListener('unhandledrejection', e => debug('error: ' + String(e.reason)));
+// ---------- phone screen (phone.ts) ----------
 const EVENT_NAMES: Record<number, string> = { 0: 'tap', 1: 'swipe up', 2: 'swipe down', 3: 'double-tap', 4: 'app opened', 5: 'app closed', 9: 'hold', 10: 'hold released' };
-function setStatus(msg: string) { const el = $('status'); if (el) el.textContent = msg; }
-
-function renderTodos() {
-  const ul = $('todos');
-  ul.innerHTML = '';
-  state.settings.todos.forEach((t, i) => {
-    const li = document.createElement('li');
-    const span = document.createElement('span');
-    span.textContent = t;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = 'Done';
-    btn.setAttribute('aria-label', `Mark "${t}" done`);
-    btn.onclick = async () => {
-      state.settings.todos.splice(i, 1);
-      await saveSettings(state.settings);
-      renderTodos();
-      redrawIfShowing('todo');
-    };
-    li.append(span, btn);
-    ul.append(li);
-  });
-}
-
-function listRow(text: string, sub: string, button: string, label: string, onClick: () => void) {
-  const li = document.createElement('li');
-  const div = document.createElement('div');
-  const strong = document.createElement('span');
-  strong.textContent = text;
-  div.append(strong);
-  if (sub) {
-    const small = document.createElement('div');
-    small.className = 'muted';
-    small.textContent = sub;
-    div.append(small);
-  }
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.textContent = button;
-  btn.setAttribute('aria-label', label);
-  btn.onclick = onClick;
-  li.append(div, btn);
-  return li;
-}
-
-function renderReminders() {
-  const ul = $('reminders');
-  if (!ul) return;
-  ul.innerHTML = '';
-  const open = state.settings.reminders.filter(r => !r.done).sort((a, b) => (a.at || '9').localeCompare(b.at || '9'));
-  if (!open.length) ul.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'No reminders.' }));
-  for (const r of open) {
-    ul.append(listRow(r.text, r.at ? whenText(r.at) : 'No time', 'Done', `Mark reminder "${r.text}" done`, async () => {
-      r.done = true;
-      state.settings.reminders = state.settings.reminders.filter(x => !x.done);
-      await saveSettings(state.settings);
-      renderReminders();
-      redrawIfShowing('reminders', 'alerts');
-    }));
-  }
-}
-
-function renderNotes() {
-  const ul = $('notes');
-  if (!ul) return;
-  ul.innerHTML = '';
-  const sorted = [...state.settings.notes].sort((a, b) => b.created - a.created);
-  if (!sorted.length) ul.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'No notes yet.' }));
-  for (const n of sorted) {
-    const preview = n.body.split('\n')[0].slice(0, 60);
-    ul.append(listRow(n.title || 'Untitled', preview, 'Delete', `Delete note "${n.title}"`, async () => {
-      if (!confirm(`Delete "${n.title || 'Untitled'}"?`)) return;
-      state.settings.notes = state.settings.notes.filter(x => x.id !== n.id);
-      await saveSettings(state.settings);
-      renderNotes();
-      redrawIfShowing('notes');
-    }));
-  }
-}
-
-function renderPlaces() {
-  const ul = $('places');
-  ul.innerHTML = '';
-  if (!state.settings.places.length) ul.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'No places yet.' }));
-  for (const p of state.settings.places) {
-    ul.append(listRow(p.name, p.address, 'Remove', `Remove place "${p.name}"`, async () => {
-      state.settings.places = state.settings.places.filter(x => x.id !== p.id);
-      await saveSettings(state.settings);
-      renderPlaces();
-      redrawIfShowing('maps');
-    }));
-  }
-}
-
-function wirePlaces() {
-  renderPlaces();
-  $<HTMLFormElement>('placeForm').onsubmit = async ev => {
-    ev.preventDefault();
-    const name = $<HTMLInputElement>('placeName');
-    const address = $<HTMLInputElement>('placeAddress');
-    const found = $('placeFound');
-    const status = $('placeStatus');
-    if (!name.value.trim() || !address.value.trim()) { status.textContent = 'Fill in both the name and the address.'; return; }
-    found.innerHTML = '';
-    status.textContent = 'Searching…';
-    try {
-      const l = bridge ? await bridge.getAppLocation({ accuracy: AppLocationAccuracy.Low, timeoutMs: 4000 }).catch(() => null) : null;
-      const list = await maps.findPlaces(address.value.trim(), l ? toPos(l) : null);
-      status.textContent = list.length ? 'Which one is it?' : 'Nothing found. Add the city, or check the spelling.';
-      for (const f of list) {
-        found.append(listRow(f.address, '', 'Save', `Save ${f.address}`, async () => {
-          state.settings.places.push({ id: newId(), name: name.value.trim(), ...f });
-          await saveSettings(state.settings);
-          name.value = address.value = status.textContent = found.innerHTML = '';
-          renderPlaces();
-          redrawIfShowing('maps');
-        }));
-      }
-    } catch (err) {
-      status.textContent = 'The address search did not answer. Try again in a minute.';
-      debug('address search: ' + String(err));
-    }
-  };
-}
-
-function renderMusicStatus() {
-  const el = $('musicStatus');
-  if (!el) return;
-  const m = state.music;
-  el.textContent = !state.settings.spotifyRefresh ? 'Not connected.'
-    : m.np ? `Connected · ${m.np.isPlaying ? 'Playing' : 'Paused'}: ${m.np.title} — ${m.np.artist}${m.error ? ' · ' + m.error : ''}`
-    : `Connected · ${m.error || 'nothing playing right now'}`;
-  $('spotifyDisconnect').hidden = !state.settings.spotifyRefresh;
-}
 
 async function setSpotify(clientId: string, refresh: string) {
   state.settings.spotifyClientId = clientId;
@@ -766,110 +622,50 @@ async function setSpotify(clientId: string, refresh: string) {
   else redrawIfShowing('music');
 }
 
-function wirePhoneUi() {
-  for (const id of Object.keys(modules) as ModuleId[]) { const el = document.getElementById(`app-${id}`); if (el) modules[id].mountPhone?.(el); }
-  wirePlaces();
-  renderTodos();
-  renderMusicStatus();
-  $('redirectUri').textContent = REDIRECT;
-  const cid = $<HTMLInputElement>('spotifyClientId');
-  cid.value = state.settings.spotifyClientId;
-  $<HTMLFormElement>('spotifyForm').onsubmit = async ev => {
-    ev.preventDefault();
-    const id = cid.value.trim();
-    if (!/^[0-9a-f]{32}$/i.test(id)) { $('musicStatus').textContent = 'That Client ID looks wrong: it should be 32 letters and numbers.'; return; }
-    state.settings.spotifyClientId = id;
-    await saveSettings(state.settings);
-    $('musicStatus').textContent = 'Opening Spotify…';
-    startLogin(id);
-  };
-  $('spotifyDisconnect').onclick = () => setSpotify(state.settings.spotifyClientId, '');
-  $<HTMLFormElement>('codeForm').onsubmit = async ev => {
-    ev.preventDefault();
-    const v = $<HTMLInputElement>('connectCode').value.trim();
-    const m = v.match(/^NOVA1\.([0-9a-f]{32})\.(.+)$/i);
-    if (!m) { $('musicStatus').textContent = 'That connect code is not complete. Copy it again.'; return; }
-    $<HTMLInputElement>('connectCode').value = '';
-    await setSpotify(m[1], m[2]);
-  };
-  renderReminders();
-  renderNotes();
-  $<HTMLFormElement>('reminderForm').onsubmit = async ev => {
-    ev.preventDefault();
-    const text = $<HTMLInputElement>('reminderText');
-    const at = $<HTMLInputElement>('reminderAt');
-    const v = text.value.trim();
-    if (!v) return;
-    state.settings.reminders.push({ id: newId(), text: v, at: at.value, done: false, shown: false });
-    text.value = '';
-    at.value = '';
-    await saveSettings(state.settings);
-    renderReminders();
-    redrawIfShowing('reminders', 'alerts');
-  };
-  $<HTMLFormElement>('noteForm').onsubmit = async ev => {
-    ev.preventDefault();
-    const title = $<HTMLInputElement>('noteTitle');
-    const body = $<HTMLTextAreaElement>('noteBody');
-    if (!title.value.trim() && !body.value.trim()) return;
-    state.settings.notes.push({ id: newId(), title: title.value.trim(), body: body.value.trim(), created: Date.now() });
-    title.value = '';
-    body.value = '';
-    await saveSettings(state.settings);
-    renderNotes();
-    redrawIfShowing('notes');
-  };
-  const cal = $<HTMLInputElement>('calendarUrl');
-  cal.value = state.settings.calendarUrl;
-  $<HTMLFormElement>('todoForm').onsubmit = async ev => {
-    ev.preventDefault();
-    const input = $<HTMLInputElement>('todoInput');
-    const v = input.value.trim();
-    if (!v) return;
-    state.settings.todos.push(v);
-    input.value = '';
-    await saveSettings(state.settings);
-    renderTodos();
-    redrawIfShowing('todo');
-  };
-  $<HTMLFormElement>('calForm').onsubmit = async ev => {
-    ev.preventDefault();
-    state.settings.calendarUrl = cal.value.trim();
-    await saveSettings(state.settings);
-    setStatus('Saved. Checking your calendar…');
-    refresh();
-  };
+function mountApps() {
+  for (const id of Object.keys(modules) as ModuleId[]) {
+    const el = document.getElementById(`app-${id}`);
+    if (el) { el.replaceChildren(); modules[id].mountPhone?.(el); }
+  }
 }
 
+// The "microphone off" switch: stop listening at once, and leave an app that was using it.
+function micChanged() {
+  if (!state.settings.micOff) return;
+  stopMic().catch(() => { /* already off */ });
+  const s = state.screen.kind === 'popup' ? state.screen.back : state.screen;
+  if (s.kind === 'app' && s.id !== 'briefing') show({ kind: 'home' });
+}
+
+const openPhone = () => startPhone({
+  settings: () => state.settings,
+  save: () => saveSettings(state.settings),
+  inApp: !!bridge,
+  data: () => ({ agenda: state.agenda, weather: state.weather }),
+  music: () => state.music,
+  changed: (...what) => redrawIfShowing(...what),
+  refresh,
+  position: async () => {
+    const l = await bridge?.getAppLocation({ accuracy: AppLocationAccuracy.Low, timeoutMs: 4000 }).catch(() => null);
+    return l ? toPos(l) : null;
+  },
+  setSpotify, micChanged, mountApps,
+});
+
 async function main() {
-  const timeout = setTimeout(() => log('Open this page inside the Even Realities app to use it on your glasses.'), 4000);
-  try {
-    bridge = await waitForEvenAppBridge();
-    debug('NOVA build ' + __BUILD__);
-    clearTimeout(timeout);
-    log('Connected to the Even app.');
-  } catch {
-    log('Open this page inside the Even Realities app to use it on your glasses.');
-  }
+  const even = await waitForEvenAppBridge();
+  if (await insideEvenApp()) bridge = even;
+  debug(`NOVA build ${__BUILD__}, ${bridge ? 'in the Even app' : 'in a web browser'}`);
   state.settings = await loadSettings();
   const login = await finishLogin().catch(e => ({ error: String(e) }));
-  wirePhoneUi();
-  if (login && 'error' in login) $('musicStatus').textContent = login.error;
-  else if (login) {
-    if (bridge) await setSpotify(login.clientId, login.refreshToken);
-    else {
-      // Signed in from a normal browser: hand the sign-in over to the Even app with a code.
-      const code = `NOVA1.${login.clientId}.${login.refreshToken}`;
-      $('handoff').hidden = false;
-      $<HTMLTextAreaElement>('handoffCode').value = code;
-      $('musicStatus').textContent = 'Signed in. Copy the code below into NOVA in the Even app.';
-    }
-  }
+  openPhone();
+  mountApps();
+  if (login) await spotifyReturned(login);
   if (state.settings.spotifyRefresh) {
     useAuth({ clientId: state.settings.spotifyClientId, refreshToken: state.settings.spotifyRefresh }, async rt => { state.settings.spotifyRefresh = rt; await saveSettings(state.settings); });
     state.music.connected = true;
   }
-  if (!bridge) return;
+  if (!bridge) { insideEvenApp(Infinity).then(() => location.reload()); return; } // the Even app was very slow to answer
   connectMic({ audioControl: on => bridge!.audioControl(on), blocked: () => state.settings.micOff });
   stopMic().catch(() => { /* was not on */ });
   bridge.onEvenHubEvent(onEvent);
