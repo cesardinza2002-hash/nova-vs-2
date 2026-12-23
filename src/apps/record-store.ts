@@ -2,7 +2,7 @@
 // because without that list the sessions could not be found again.
 import type { Ctx } from '../app';
 import { newId } from '../data';
-import { analyze, localNow } from '../server';
+import { ServerError, analyze, localNow } from '../server';
 import { cleanRows, cleanSession, cleanStudy, clip, hasText, joinStudies, notesText, parts } from './record-text';
 import type { Row, Session, Study } from './record-text';
 
@@ -11,20 +11,20 @@ export type Shelf = ReturnType<typeof makeShelf>;
 const LISTS = ['index', 'index2'];
 const FULL = 'Could not save. Your phone storage may be full: delete old recordings.';
 // The server's allowance for today is used up: trying again before it resets is pointless.
-export const usedUp = (e: unknown) => (e as { status?: unknown })?.status === 429 || /daily|limit reached|resets overnight/i.test(say(e));
+export const usedUp = (e: unknown) => e instanceof ServerError && e.status === 429;
 export const say = (e: unknown) => e instanceof Error && e.message ? e.message : 'Something went wrong. Try again.';
 
 export function makeShelf(ctx: Ctx) {
   const opened = new Map<string, Session>(); // one copy of each session in memory, shared by glasses and phone
   const busy = new Set<string>();            // being recorded or still being written down
   const jobs = new Map<string, Job>();
-  const watchers: (() => void)[] = [];
+  const watchers = new Set<() => void>();
   const changed = () => watchers.forEach(f => f());
   let writing: Promise<unknown> = Promise.resolve();
   const shelf = {
     rows: [] as Row[],
     busy, jobs, changed,
-    watch(f: () => void) { watchers.push(f); },
+    watch(f: () => void) { watchers.add(f); return () => { watchers.delete(f); }; },
     ready: null as Promise<void> | null,
     // Called when the app or the phone page first needs the list; core's storage is not there earlier.
     start: () => shelf.ready ??= load(),

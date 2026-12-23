@@ -13,8 +13,8 @@ function make<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', classNam
   if (className) el.className = className;
   return el;
 }
-function button(text: string, onClick: () => unknown, label = '') {
-  const b = make('button', text);
+function button(text: string, onClick: () => unknown, label = '', look = '') {
+  const b = make('button', text, look);
   b.type = 'button';
   if (label) b.setAttribute('aria-label', label);
   b.onclick = onClick;
@@ -36,13 +36,13 @@ export function mountRecord(el: HTMLElement, ctx: Ctx, shelf: Shelf, stopNow: ()
   let open = '', shown = '';
   const list = make('ul');
   const detail = make('div');
-  const status = make('p', '', 'muted');
+  const status = make('p', '', 'say');
   status.setAttribute('role', 'status');
-  detail.style.cssText = 'display:flex;flex-direction:column;gap:12px;margin-top:16px';
+  detail.style.cssText = 'display:flex;flex-direction:column;gap:.75rem';
   const h = make('h2', 'Record');
   h.id = 'record-h';
   el.setAttribute('aria-labelledby', h.id);
-  el.replaceChildren(h, make('p', 'Start a recording from Record on your glasses. Everyone present must agree first, and never use it at the hospital. Speech goes to your NOVA server to be written down; only the text is kept, never the sound.', 'muted'), list, status, detail);
+  el.replaceChildren(h, make('p', 'Start a recording from Record on your glasses. Everyone present must agree first, and never use it at the hospital. Speech goes to your NOVA server to be written down; only the text is kept, never the sound.', 'muted'), list, detail, status);
   const tell = (msg: string) => { status.textContent = msg; };
   // Runs something the user asked for and says plainly if it failed.
   const run = async (f: () => Promise<unknown>, ok = '') => { try { await f(); if (ok) tell(ok); } catch (e) { tell(say(e)); } };
@@ -60,7 +60,7 @@ export function mountRecord(el: HTMLElement, ctx: Ctx, shelf: Shelf, stopNow: ()
 
   async function draw() {
     if (!shelf.row(open)) open = '';
-    list.replaceChildren(...(shelf.rows.length ? shelf.rows.map(item) : [make('p', 'No recordings yet.', 'muted')]));
+    list.replaceChildren(...(shelf.rows.length ? shelf.rows.map(item) : [make('p', 'No recordings yet.', 'empty')]));
     // Only rebuild the opened one when it really changed, so typing and scrolling are left alone.
     const job = shelf.jobs.get(open);
     const s = open ? await shelf.get(open) : null;
@@ -73,13 +73,12 @@ export function mountRecord(el: HTMLElement, ctx: Ctx, shelf: Shelf, stopNow: ()
     if (!row) return;
     const title = make('h2', row.title);
     title.tabIndex = -1;
-    title.style.margin = '0';
     detail.append(title);
     const id = row.id;
     const remove = button('Delete', async () => {
       if (!confirm(`Delete "${row.title}"? This cannot be undone.`)) return;
       await run(() => shelf.remove(id), 'Deleted.');
-    });
+    }, '', 'danger');
     if (!s) {
       detail.append(make('p', 'This recording could not be read. It may have been damaged.', 'muted'), remove);
     } else {
@@ -92,7 +91,7 @@ export function mountRecord(el: HTMLElement, ctx: Ctx, shelf: Shelf, stopNow: ()
       input.value = row.title;
       input.maxLength = 80;
       label.htmlFor = input.id;
-      const save = make('button', 'Rename');
+      const save = make('button', 'Rename', 'quiet');
       form.append(label, input, save);
       form.onsubmit = ev => { ev.preventDefault(); const v = oneLine(input.value); if (v) run(() => shelf.rename(id, v), 'Renamed.'); };
       detail.append(form);
@@ -103,13 +102,12 @@ export function mountRecord(el: HTMLElement, ctx: Ctx, shelf: Shelf, stopNow: ()
         detail.append(button(job?.error ? 'Try the analysis again' : 'Make summary, notes and flashcards', () => { if (serverReady(ctx.settings)) shelf.study(id); else tell('Set up the NOVA server first.'); }));
       }
       if (st) {
-        const part = (name: string, ...body: Node[]) => { const h3 = make('h3', name); h3.style.margin = '0'; detail.append(h3, ...body); };
+        const part = (name: string, ...body: Node[]) => { const h3 = make('h3', name); detail.append(h3, ...body); };
         const para = (t: string) => { const p = make('p', t); p.style.whiteSpace = 'pre-line'; return p; };
         if (st.summary) part('Summary', para(st.summary));
-        if (st.notes.length) { const ul = make('ul'); ul.style.margin = '0'; ul.append(...st.notes.map(n => make('li', n))); part('Notes', ul); }
+        if (st.notes.length) { const ul = make('ul'); ul.append(...st.notes.map(n => make('li', n))); part('Notes', ul); }
         if (st.reminders.length) {
           const ul = make('ul');
-          ul.style.margin = '0';
           st.reminders.forEach((r, i) => {
             const li = make('li'), t = make('div');
             t.append(make('span', r.text));
@@ -120,21 +118,19 @@ export function mountRecord(el: HTMLElement, ctx: Ctx, shelf: Shelf, stopNow: ()
           part('Suggested reminders', ul);
         }
         if (st.flashcards.length) {
-          const cards = st.flashcards.map(c => { const d = make('details'); const q = make('summary', c.q); q.style.cssText = 'min-height:44px;display:flex;align-items:center;cursor:pointer'; d.append(q, para(c.a)); return d; });
+          const cards = st.flashcards.map(c => { const d = make('details', '', 'more'); const q = make('summary', c.q); d.append(q, para(c.a)); return d; });
           part('Flashcards', make('p', 'Tap a question to see the answer.', 'muted'), ...cards);
         }
       }
-      const full = make('details');
+      const full = make('details', '', 'more');
       const what = make('summary', `Transcript · ${clock(s.secs)}`);
-      what.style.cssText = 'min-height:44px;cursor:pointer';
       full.append(what);
       // Long text is only put on the page when asked for.
       full.ontoggle = () => { if (full.open && full.childElementCount === 1) { const p = make('p', transcriptText(s)); p.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px'; full.append(p); } };
       detail.append(full);
 
-      const row2 = make('div');
-      row2.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px';
-      const copier = (name: string, text: () => string) => button(name, async () => tell(await copy(text()) ? 'Copied.' : 'Copying did not work on this phone.'));
+      const row2 = make('div', '', 'row');
+      const copier = (name: string, text: () => string) => button(name, async () => tell(await copy(text()) ? 'Copied.' : 'Copying did not work on this phone.'), '', 'quiet');
       if (st) {
         const note = button(s.noted ? 'Saved in Notes' : 'Save as note', () => run(() => shelf.addNote(s), 'Saved in Notes.'));
         note.disabled = !!s.noted;
@@ -146,6 +142,6 @@ export function mountRecord(el: HTMLElement, ctx: Ctx, shelf: Shelf, stopNow: ()
     if (!wasOpen) title.focus();
   }
 
-  shelf.watch(draw);
   shelf.start().then(draw);
+  return shelf.watch(draw);
 }

@@ -1,7 +1,7 @@
 // Record: one recording in progress. Microphone → waiting line → server → text, always in order.
 import type { Ctx } from '../app';
 import { newId } from '../data';
-import { suggest, transcribe } from '../server';
+import { ServerError, suggest, transcribe } from '../server';
 import { listen, stopMic } from '../voice';
 import type { Listening, Phrase } from '../voice';
 import { addSeg, clip, missing, oneLine, speakerLabel, tail, wrap } from './record-text';
@@ -40,6 +40,7 @@ export function startLive(ctx: Ctx, shelf: Shelf, o: { changed(): void; tooLong(
     idea: 0,
     cardUntil: 0,
     alert: { head: '', body: '', until: 0 }, // trouble worth reading, shown for a moment in the card's place
+    hearing: () => since > 0, // the microphone is really on
     begin, pause, resume, finish, giveUp, save, elapsed,
     turnIdea(dir: number) {
       if (live.ideas.length && Date.now() < live.cardUntil) live.idea = Math.min(live.ideas.length - 1, Math.max(0, live.idea + dir));
@@ -51,7 +52,7 @@ export function startLive(ctx: Ctx, shelf: Shelf, o: { changed(): void; tooLong(
   // ---------- microphone ----------
   // Pause, resume and leaving can come faster than the microphone answers: note what is wanted, then catch up.
   let want = false, mic: Listening | null = null, micWork: Promise<void> | null = null;
-  let doneMs = 0, since = 0, heard = 0;
+  let doneMs = 0, since = 0;
   function elapsed() { return (doneMs + (since ? Date.now() - since : 0)) / 1000; }
   function endStretch() { if (since) { doneMs += Date.now() - since; since = 0; } }
   function setMic(on: boolean): Promise<void> {
@@ -63,8 +64,7 @@ export function startLive(ctx: Ctx, shelf: Shelf, o: { changed(): void; tooLong(
         if (want) {
           try {
             const base = doneMs, t0 = Date.now();
-            heard = 0;
-            mic = await listen({ onPhrase: p => hear(p, base, t0), onLevel: () => { heard = Date.now(); }, maxMs: 12_000 });
+            mic = await listen({ onPhrase: p => hear(p, base, t0), onEnd: ended, maxMs: 12_000 });
             if (want) since = Date.now();
           } catch (e) { want = false; live.paused = true; live.micProblem = say(e); }
         } else {
@@ -76,6 +76,18 @@ export function startLive(ctx: Ctx, shelf: Shelf, o: { changed(): void; tooLong(
         }
       }
     })().finally(() => { micWork = null; o.changed(); });
+  }
+  // The microphone stopped by itself: switched off on the phone, or the glasses are gone.
+  function ended(problem: string) {
+    mic = null;
+    want = false;
+    endStretch();
+    if (live.over) return;
+    live.paused = true;
+    live.cardUntil = live.alert.until = 0;
+    live.micProblem = problem;
+    save();
+    o.changed();
   }
   async function begin(): Promise<string> { // '' or why it could not start
     await setMic(true);
@@ -165,7 +177,7 @@ export function startLive(ctx: Ctx, shelf: Shelf, o: { changed(): void; tooLong(
           if (!live.over) pause();
           live.micProblem = why;
           live.problem = '';
-        } else if (hopeless(e, why)) { batch.forEach(drop); ctx.debug('one phrase was refused and skipped'); }
+        } else if (hopeless(e)) { batch.forEach(drop); ctx.debug('one phrase was refused and skipped'); }
         else {
           fails++;
           live.problem = why;
@@ -270,9 +282,6 @@ export function startLive(ctx: Ctx, shelf: Shelf, o: { changed(): void; tooLong(
   let timer: ReturnType<typeof setInterval> | undefined;
   function tick() {
     const now = Date.now();
-    if (ctx.settings.micOff && want) { pause(); live.micProblem = 'Microphone is off on your phone.'; }
-    else if (since && heard && now - heard > 10_000) live.micProblem = 'No sound from the glasses.';
-    else if (since && live.micProblem) live.micProblem = '';
     if (dirty && now - lastSave >= saveGap) save();
     if (!live.paused && !asking && !fails && fresh >= SUGGEST_CHARS && now - lastAsk >= askGap) think();
     if (elapsed() > LONGEST_S && !live.over) { o.tooLong(); return; }
@@ -288,8 +297,4 @@ function join(batch: Waiting[], size: number): Uint8Array {
   return all;
 }
 // Trouble with this very piece of sound: sending it again would block everything after it.
-function hopeless(e: unknown, why: string): boolean {
-  const status = (e as { status?: unknown }).status;
-  if (typeof status === 'number') return [400, 413, 415, 422].includes(status);
-  return /damaged|no audio arrived|over 60 seconds|needs 16 kHz/i.test(why);
-}
+const hopeless = (e: unknown) => e instanceof ServerError && [400, 413, 415, 422].includes(e.status);

@@ -33,6 +33,7 @@ const make: MakeApp = ctx => {
   let choices: (() => void)[] = [];      // what each row of the list on the glasses does
   let sent: Partial<Record<Box, string>> = {};
   let shownRows = '', shownMenu = '';
+  let unmount = () => {}; // the phone screen can be built again
 
   const go = (v: View) => { view = v; ctx.redraw(); };
   const put = (box: Box, content: string) => { if (sent[box] !== content) { sent[box] = content; ctx.setText(BOX[box][0], BOX[box][1], content); } };
@@ -78,10 +79,9 @@ const make: MakeApp = ctx => {
   }
 
   // ---------- what the live screen says ----------
-  const headText = (l: Live) => l.starting ? '● STARTING' : `${l.paused ? '││ PAUSED' : '● REC'}  ${clock(l.elapsed())}`;
+  const headText = (l: Live) => `${l.paused ? '││ PAUSED' : l.hearing() ? '● REC' : '○ STARTING'}  ${clock(l.elapsed())}`;
   function noteText(l: Live): string {
     const lost = l.s.lost >= 1 ? `${about(l.s.lost)} lost` : '';
-    if (l.micProblem) return pxTruncate(`! ${l.micProblem}`, 376);
     const late = l.behind >= 20 || l.problem ? `catching up, ${about(l.behind)} behind` : '';
     return pxTruncate([l.unsaved ? '! not saved' : '', late, lost].filter(Boolean).join(' · ') || ' ', 376);
   }
@@ -247,7 +247,7 @@ const make: MakeApp = ctx => {
         default: go({ kind: 'list' }); return true;
       }
     },
-    mountPhone(el) { mountRecord(el, ctx, shelf, () => { if (live) { leave(); go({ kind: 'list' }); } }); },
+    mountPhone(el) { unmount(); unmount = mountRecord(el, ctx, shelf, () => { if (live) { leave(); go({ kind: 'list' }); } }); },
   };
 };
 export default make;
