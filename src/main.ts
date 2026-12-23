@@ -2,21 +2,19 @@ import { waitForEvenAppBridge, OsEventTypeList, AppLocationAccuracy, StartUpPage
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk';
 import { DEFAULT_SETTINGS, newId, agendaError, getAgenda, getWeather, sampleAgenda } from './data';
 import type { Agenda, Reminder, Settings, Weather } from './data';
-import { homePage, calendarPage, todoPage, HOME_FOCUS, menuPage, menuInfo, placeholderPage, clockText, clockBox, PAGES, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, homeMusicText, CONTROLS , BIG_ART } from './glasses';
-import type { PageName, NotesItem, MusicState, HomeFocus } from './glasses';
+import { homePage, statusText, calendarPage, todoPage, soonPage, weatherPage, alertsPage, clockText, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, controlsFor, BIG_ART } from './glasses';
+import type { NotesItem, MusicState } from './glasses';
+import { APPS, ROWS, TILES, labelRow, tileBytes, tileState } from './grid';
+import type { AppId } from './grid';
 import { useAuth, startLogin, finishLogin, nowPlaying, estimate, isSlowedDown, control, coverBytes, spotifyError, REDIRECT } from './spotify';
 import type { Control } from './spotify';
 
 type Screen =
   | { kind: 'home' }
-  | { kind: 'calendar' }
-  | { kind: 'todo' }
-  | { kind: 'menu'; selected: number }
-  | { kind: 'page'; name: PageName }
-  | { kind: 'notes' }
-  | { kind: 'music' }
-  | { kind: 'note'; item: NotesItem }
-  | { kind: 'reminder'; id: string; back: Screen };
+  | { kind: Exclude<AppId, 'ask' | 'maps' | 'record'> }
+  | { kind: 'soon'; app: AppId }
+  | { kind: 'note'; item: NotesItem; back: 'notes' | 'reminders' }
+  | { kind: 'popup'; id: string; back: Screen };
 
 const state = {
   screen: { kind: 'home' } as Screen,
@@ -25,9 +23,8 @@ const state = {
   weather: null as Weather | null,
   agenda: sampleAgenda() as Agenda,
   music: { connected: false, np: null, error: '' } as MusicState,
-  clockWidth: 0,
-  focus: 'calendar' as HomeFocus,
-  art: { url: '', home: null as number[] | null, big: null as number[] | null },
+  selected: 0, // highlighted app on Home
+  art: { url: '', big: null as number[] | null },
 };
 
 let bridge: EvenAppBridge | null = null;
@@ -51,24 +48,74 @@ async function saveSettings(s: Settings) {
 // arrive meanwhile, only the newest one is drawn next.
 let drawing = false;
 let pending: Screen | null = null;
+let homeChanged = false; // clock or highlight changed: update Home in place, without a redraw
 async function show(screen: Screen) {
   state.screen = screen;
   pending = screen;
+  await pump();
+}
+
+async function pump() {
   if (drawing || !bridge) return;
   drawing = true;
   try {
-    while (pending) {
+    while (pending || homeChanged) {
       const next = pending;
       pending = null;
-      try { await draw(next); } catch (err) { debug('draw error: ' + String(err)); }
+      homeChanged = false;
+      try {
+        if (next) await draw(next);
+        if (state.screen.kind === 'home' && !pending) await updateHome();
+      } catch (err) { debug('draw error: ' + String(err)); }
     }
   } finally {
     drawing = false;
   }
 }
 
+// What the glasses currently show on Home, so only the parts that changed are sent.
+let sentText: Record<number, string> = {};
+let sentTiles: (number | null)[] = [null, null, null, null];
+let slowImages = false; // set when pictures take too long: then only the [name] marks the highlight
+
+const homeStatus = () => statusText(new Date(), state.weather, state.agenda.unread);
+
+async function updateHome() {
+  if (!bridge) return;
+  const texts: [number, string, string][] = [
+    ...Array.from({ length: ROWS }, (_, r) => [ID.labels + r, `labels${r}`, labelRow(r, state.selected)] as [number, string, string]),
+    [ID.status, 'status', homeStatus()],
+  ];
+  for (const [containerID, containerName, content] of texts) {
+    if (sentText[containerID] === content) continue;
+    sentText[containerID] = content;
+    await bridge.textContainerUpgrade({ containerID, containerName, content } as never);
+  }
+  const sel = slowImages ? -1 : state.selected;
+  // The tile that gets the new highlight goes first.
+  const order = TILES.map((_, i) => i).sort((a, b) => tileState(b, sel) - tileState(a, sel));
+  for (const i of order) {
+    const want = tileState(i, sel);
+    if (sentTiles[i] === want) continue;
+    if (pending || homeChanged) return; // something newer to show first; the rest follows
+    const first = sentTiles[i] === null;
+    const imageData = await tileBytes(i, sel);
+    const t0 = performance.now();
+    const r = await bridge.updateImageRawData({ containerID: ID.tiles + i, containerName: `tile${i}`, imageData } as never);
+    const ms = Math.round(performance.now() - t0);
+    sentTiles[i] = want;
+    if (first || ms > 500 || r !== 'success') debug(`icons ${i}: ${r} in ${ms} ms`);
+    if (!first && ms > 900 && !slowImages) { slowImages = true; homeChanged = true; debug('icons are slow: highlighting names only'); return; }
+  }
+}
+
 async function draw(screen: Screen) {
   if (!bridge) return;
+  if (screen.kind === 'home') {
+    sentTiles = [null, null, null, null];
+    sentText = { [ID.status]: homeStatus() };
+    for (let r = 0; r < ROWS; r++) sentText[ID.labels + r] = labelRow(r, state.selected);
+  }
   const page = render(screen);
   if (!state.started) {
     const r = await bridge.createStartUpPageContainer(page as never);
@@ -78,7 +125,6 @@ async function draw(screen: Screen) {
     const ok = await bridge.rebuildPageContainer(page as never);
     if (!ok) debug(`redraw failed: ${screen.kind}`);
   }
-  if (screen.kind === 'home') state.clockWidth = clockBox(clockText(new Date(), state.weather)).width;
   await sendArt(screen);
 }
 
@@ -87,12 +133,11 @@ async function sendArt(screen: Screen) {
   const url = state.music.np?.coverUrl;
   if (!bridge || !url || screen.kind !== 'music') return;
   if (state.art.url !== url) {
-    state.art = { url, home: null, big: await coverBytes(url, BIG_ART) };
+    state.art = { url, big: await coverBytes(url, BIG_ART) };
   }
-  const isHome = false;
   const data = state.art.big;
   if (!data || pending || state.screen !== screen) return;
-  await bridge.updateImageRawData({ containerID: isHome ? ID.musicArt : ID.bigArt, containerName: isHome ? 'music-art' : 'big-art', imageData: data } as never);
+  await bridge.updateImageRawData({ containerID: ID.bigArt, containerName: 'big-art', imageData: data } as never);
 }
 
 // ---------- music ----------
@@ -100,22 +145,18 @@ let musicBusy = false;
 let controlError = { msg: '', until: 0 };
 async function pollMusic(force = false) {
   if (!state.music.connected || musicBusy) return;
-  const kind = state.screen.kind;
-  if (!force && kind !== 'music' && kind !== 'home') return;
+  if (!force && state.screen.kind !== 'music') return;
   musicBusy = true;
   try {
     const before = state.music.np;
     const np = await nowPlaying();
     state.music = { connected: true, np, error: spotifyError || (Date.now() < controlError.until ? controlError.msg : '') };
     renderMusicStatus();
-    const layoutChanged = !!before !== !!np || before?.coverUrl !== np?.coverUrl;
+    const layoutChanged = !!before !== !!np || before?.coverUrl !== np?.coverUrl || before?.canSetVolume !== np?.canSetVolume;
     if (!bridge) return;
     if (state.screen.kind === 'music') {
       if (layoutChanged) await show(state.screen);
       else await upgrade(ID.player, 'player', playerText(state.music));
-    } else if (state.screen.kind === 'home') {
-      if (layoutChanged) await show(state.screen);
-      else await upgrade(ID.music, 'music', homeMusicText(state.music));
     }
   } finally {
     musicBusy = false;
@@ -130,7 +171,6 @@ async function localMusicTick() {
   state.music = { ...state.music, np };
   if (np.isPlaying && np.progressMs >= np.durationMs && !isSlowedDown()) { pollMusic(true); return; }
   if (state.screen.kind === 'music') await upgrade(ID.player, 'player', playerText(state.music));
-  else if (state.screen.kind === 'home') await upgrade(ID.music, 'music', homeMusicText(state.music));
 }
 
 async function runControl(c: Control) {
@@ -144,27 +184,23 @@ async function runControl(c: Control) {
   setTimeout(() => pollMusic(true), 350);
 }
 
-function nextReminder(): Reminder | null {
-  const now = Date.now();
-  return state.settings.reminders
-    .filter(r => !r.done && r.at && new Date(r.at).getTime() >= now - 60_000)
-    .sort((a, b) => a.at.localeCompare(b.at))[0] ?? null;
-}
-
 function render(screen: Screen): object {
+  const { settings } = state;
   switch (screen.kind) {
-    case 'home': return homePage({ now: new Date(), weather: state.weather, agenda: state.agenda, todos: state.settings.todos, nextReminder: nextReminder(), music: state.music, focus: state.focus });
+    case 'home': return homePage(sentText[ID.status], state.selected);
     case 'calendar': return calendarPage(state.agenda);
-    case 'todo': return todoPage(state.settings.todos);
+    case 'todo': return todoPage(settings.todos);
     case 'music': return musicPage(state.music);
-    case 'menu': return menuPage(screen.selected);
-    case 'notes': return notesPage(notesItems(state.settings.reminders, state.settings.notes));
+    case 'weather': return weatherPage(state.weather);
+    case 'alerts': return alertsPage(state.agenda, settings.reminders);
+    case 'notes': return notesPage(notesItems([], settings.notes), 'NOTES');
+    case 'reminders': return notesPage(notesItems(settings.reminders, []), 'REMINDERS');
     case 'note': return notePage(screen.item);
-    case 'reminder': {
-      const r = state.settings.reminders.find(x => x.id === screen.id);
+    case 'soon': return soonPage(screen.app);
+    case 'popup': {
+      const r = settings.reminders.find(x => x.id === screen.id);
       return r ? reminderPopup(r) : render(screen.back);
     }
-    default: return placeholderPage(screen.name);
   }
 }
 
@@ -175,14 +211,14 @@ function redrawIfShowing(...kinds: Screen['kind'][]) {
 
 // Pop up reminders that are due (only while NOVA is open in the Even app).
 async function checkReminders() {
-  if (state.screen.kind === 'reminder') return;
+  if (state.screen.kind === 'popup') return;
   const now = Date.now();
   const due = state.settings.reminders.find(r => !r.done && !r.shown && r.at && new Date(r.at).getTime() <= now);
   if (!due) return;
   due.shown = true;
   await saveSettings(state.settings);
   renderReminders();
-  await show({ kind: 'reminder', id: due.id, back: state.screen });
+  await show({ kind: 'popup', id: due.id, back: state.screen });
 }
 
 async function finishReminder(id: string, snooze: boolean) {
@@ -205,31 +241,28 @@ async function upgrade(containerID: number, containerName: string, content: stri
 
 async function tickClock() {
   await checkReminders();
-  if (!bridge || state.screen.kind !== 'home') return;
-  // The clock box moves when its width changes, so only rebuild then.
-  const text = clockText(new Date(), state.weather);
-  if (clockBox(text).width !== state.clockWidth) await show(state.screen);
-  else await upgrade(ID.statusR, 'status-right', text);
+  if (state.screen.kind === 'home') { homeChanged = true; await pump(); }
 }
 
-function open(index: number) {
-  const name = PAGES[index] ?? 'HOME';
-  show(name === 'HOME' ? { kind: 'home' } : name === 'NOTES' ? { kind: 'notes' } : name === 'MUSIC' ? { kind: 'music' } : { kind: 'page', name });
-  if (name === 'MUSIC') pollMusic(true);
+function openApp(i: number) {
+  const app = APPS[i];
+  if (app.id === 'ask' || app.id === 'maps' || app.id === 'record') show({ kind: 'soon', app: app.id });
+  else show({ kind: app.id });
+  if (app.id === 'music') pollMusic(true);
 }
 
 // A tap arrives with eventType 0, which the bridge may leave out entirely.
 const isTap = (type: number | undefined) => type === undefined || type === OsEventTypeList.CLICK_EVENT;
 
-const SWIPE_GAP_MS = 600;
+const SWIPE_GAP_MS = 400;
 let lastSwipe = 0;
 
 function onEvent(e: any) {
   const ev = e.listEvent ?? e.textEvent ?? e.sysEvent;
   if (!ev) return;
   const t: number | undefined = ev.eventType;
-  if (t !== 8) debug(`glasses: ${EVENT_NAMES[t ?? 0] ?? 'event ' + t} (${e.listEvent ? 'list ' + (ev.currentSelectItemIndex ?? 0) : e.textEvent ? 'text' : 'system'}) on ${state.screen.kind}${state.screen.kind === 'home' ? ' [' + state.focus + ']' : ''}`);
-  // A tap waits a moment: if a hold or double-tap follows (tap-then-hold opens the menu),
+  if (t !== 8) debug(`glasses: ${EVENT_NAMES[t ?? 0] ?? 'event ' + t} (${e.listEvent ? 'list ' + (ev.currentSelectItemIndex ?? 0) : e.textEvent ? 'text' : 'system'}) on ${state.screen.kind}${state.screen.kind === 'home' ? ' [' + APPS[state.selected].label + ']' : ''}`);
+  // A tap waits a moment: if a hold or double-tap follows (hold goes to Home),
   // the tap is cancelled so it doesn't also open or tick something.
   if (pendingTap) { clearTimeout(pendingTap); pendingTap = null; }
   const run = () => { try { handleEvent(e, ev, t); } catch (err) { debug('event error: ' + String(err)); } };
@@ -246,45 +279,35 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
   const s = state.screen;
 
   if (type === OsEventTypeList.FOREGROUND_ENTER_EVENT) { refresh(); return; }
-  if (s.kind === 'reminder') {
+  if (s.kind === 'popup') {
     if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) { finishReminder(s.id, true).then(() => show(s.back)); return; }
     if (isTap(type) && !e.listEvent) { finishReminder(s.id, false).then(() => show(s.back)); return; }
     return;
   }
-  // Hold (or tap-then-hold) opens the menu from anywhere.
+  // Hold goes to Home from anywhere.
   if (type === OsEventTypeList.LONG_PRESS_EVENT) {
-    if (s.kind !== 'menu') {
-      const current = s.kind === 'page' ? PAGES.indexOf(s.name) : s.kind === 'notes' || s.kind === 'note' ? PAGES.indexOf('NOTES') : s.kind === 'music' ? PAGES.indexOf('MUSIC') : 0;
-      show({ kind: 'menu', selected: current });
-    }
+    if (s.kind !== 'home') show({ kind: 'home' });
     return;
   }
   if (s.kind === 'home') {
-    // Swipe down/up moves the highlight between Calendar, To-do and Music.
+    // Swipe moves the highlight one app at a time, left to right, then the next row.
     if (type === OsEventTypeList.SCROLL_BOTTOM_EVENT || type === OsEventTypeList.SCROLL_TOP_EVENT) {
-      // One swipe moves one widget: ignore the extra signals a single swipe can send.
       const now = Date.now();
-      if (now - lastSwipe < SWIPE_GAP_MS) return;
+      if (now - lastSwipe < SWIPE_GAP_MS) return; // one swipe can send several signals
       lastSwipe = now;
-      const i = HOME_FOCUS.indexOf(state.focus);
       const step = type === OsEventTypeList.SCROLL_BOTTOM_EVENT ? 1 : -1;
-      state.focus = HOME_FOCUS[(i + step + HOME_FOCUS.length) % HOME_FOCUS.length];
-      show(s);
+      state.selected = (state.selected + step + APPS.length) % APPS.length;
+      homeChanged = true;
+      pump();
       return;
     }
-    if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) { show({ kind: 'menu', selected: 0 }); return; }
-    if (isTap(type) && !e.listEvent) {
-      const f = state.focus;
-      if (f === 'calendar') show({ kind: 'calendar' });
-      else if (f === 'todo') show({ kind: 'todo' });
-      else { show({ kind: 'music' }); pollMusic(true); }
-      return;
-    }
+    // Double-tap on Home asks the glasses to leave NOVA (they show their own question first).
+    if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) { bridge?.shutDownPageContainer(1); return; }
+    if (isTap(type)) openApp(state.selected);
     return;
   }
   if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
-    if (s.kind === 'note') show({ kind: 'notes' });
-    else show({ kind: 'home' });
+    show(s.kind === 'note' ? { kind: s.back } : { kind: 'home' });
     return;
   }
   if (s.kind === 'todo' && e.listEvent && isTap(type)) {
@@ -296,28 +319,19 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
     return;
   }
   if (s.kind === 'music' && e.listEvent && isTap(type)) {
-    const map: Control[] = ['toggle', 'next', 'prev', 'volUp', 'volDown'];
-    const c = map[e.listEvent.currentSelectItemIndex ?? 0];
-    if (c && CONTROLS.length === map.length) runControl(c);
+    const c = controlsFor(state.music.np)[e.listEvent.currentSelectItemIndex ?? 0];
+    if (c) runControl(c[1]);
     return;
   }
-  if (s.kind === 'notes' && e.listEvent && isTap(type)) {
-    const items = notesItems(state.settings.reminders, state.settings.notes);
+  if ((s.kind === 'notes' || s.kind === 'reminders') && e.listEvent && isTap(type)) {
+    const items = s.kind === 'notes' ? notesItems([], state.settings.notes) : notesItems(state.settings.reminders, []);
     const it = items[e.listEvent.currentSelectItemIndex ?? 0];
-    if (it) show({ kind: 'note', item: it });
+    if (it) show({ kind: 'note', item: it, back: s.kind });
     return;
   }
   if (s.kind === 'note' && s.item.kind === 'reminder' && !e.listEvent && isTap(type)) {
-    finishReminder(s.item.r.id, false).then(() => show({ kind: 'notes' }));
+    finishReminder(s.item.r.id, false).then(() => show({ kind: s.back }));
     return;
-  }
-  if (s.kind === 'menu' && e.listEvent) {
-    const idx = e.listEvent.currentSelectItemIndex ?? 0;
-    if (isTap(type)) { open(idx); return; }
-    if (idx !== s.selected) {
-      state.screen = { kind: 'menu', selected: idx };
-      upgrade(ID.menuInfo, 'menu-info', menuInfo(idx));
-    }
   }
 }
 
@@ -332,7 +346,8 @@ async function refresh() {
   if (weather) state.weather = weather;
   state.agenda = agenda ?? (state.settings.calendarUrl ? { ...sampleAgenda(), today: [{ time: '', title: 'Calendar link not working' }, { time: '', title: 'Check it on the phone.' }] } : sampleAgenda());
   setStatus(`Weather: ${weather ? clockText(new Date(), weather).split('  ').slice(2).join(' ') : 'unavailable'} · Calendar: ${agenda ? agenda.today.length + ' events' : state.settings.calendarUrl ? 'link not working. ' + agendaError : 'not connected'}`);
-  if (state.screen.kind === 'home') await show(state.screen);
+  if (state.screen.kind === 'home') { homeChanged = true; await pump(); }
+  else redrawIfShowing('calendar', 'weather', 'alerts');
 }
 
 // ---------- phone screen ----------
@@ -366,7 +381,7 @@ function renderTodos() {
       state.settings.todos.splice(i, 1);
       await saveSettings(state.settings);
       renderTodos();
-      redrawIfShowing('home', 'todo');
+      redrawIfShowing('todo');
     };
     li.append(span, btn);
     ul.append(li);
@@ -406,7 +421,7 @@ function renderReminders() {
       state.settings.reminders = state.settings.reminders.filter(x => !x.done);
       await saveSettings(state.settings);
       renderReminders();
-      redrawIfShowing('home', 'notes');
+      redrawIfShowing('reminders', 'alerts');
     }));
   }
 }
@@ -447,7 +462,7 @@ async function setSpotify(clientId: string, refresh: string) {
   state.music = { connected: !!refresh, np: null, error: '' };
   renderMusicStatus();
   if (refresh) await pollMusic(true);
-  else redrawIfShowing('home', 'music');
+  else redrawIfShowing('music');
 }
 
 function wirePhoneUi() {
@@ -487,7 +502,7 @@ function wirePhoneUi() {
     at.value = '';
     await saveSettings(state.settings);
     renderReminders();
-    redrawIfShowing('home', 'notes');
+    redrawIfShowing('reminders', 'alerts');
   };
   $<HTMLFormElement>('noteForm').onsubmit = async ev => {
     ev.preventDefault();
@@ -512,7 +527,7 @@ function wirePhoneUi() {
     input.value = '';
     await saveSettings(state.settings);
     renderTodos();
-    redrawIfShowing('home', 'todo');
+    redrawIfShowing('todo');
   };
   $<HTMLFormElement>('calForm').onsubmit = async ev => {
     ev.preventDefault();
@@ -557,14 +572,13 @@ async function main() {
   refresh();
   checkReminders();
   pollMusic(true);
-  // Music: ask Spotify every 10 s on the Music page and every 60 s on Home
-  // (it only allows personal apps a few requests); in between, tick the progress locally.
+  // Music: only while the Music app is open. Ask Spotify every 10 s (it allows personal apps
+  // few requests) and move the progress bar on our own in between.
   let n = 0;
   setInterval(() => {
-    n++;
-    const k = state.screen.kind;
-    if ((k === 'music' && n % 5 === 0) || n % 30 === 0) pollMusic();
-    else if (k === 'music' || (k === 'home' && n % 5 === 0)) localMusicTick();
+    if (state.screen.kind !== 'music') return;
+    if (++n % 5 === 0) pollMusic();
+    else localMusicTick();
   }, 2000);
   // Clock: update at the start of every minute. Data: every 10 minutes.
   setTimeout(() => { tickClock(); setInterval(tickClock, 60_000); }, (60 - new Date().getSeconds()) * 1000);

@@ -15,8 +15,9 @@ export type Settings = {
 };
 
 export type AgendaItem = { time: string; title: string };
-export type Agenda = { today: AgendaItem[]; tomorrow: string; unread: number | null };
-export type Weather = { tempF: number; label: string };
+export type Agenda = { connected?: boolean; today: AgendaItem[]; tomorrow: string; unread: number | null };
+export type DayWeather = { hi: number; lo: number; label: string; rain: number };
+export type Weather = { tempF: number; label: string; today?: DayWeather; tomorrow?: DayWeather };
 
 export const DEFAULT_SETTINGS: Settings = {
   calendarUrl: '',
@@ -41,12 +42,17 @@ const WMO: Record<number, string> = {
 export async function getWeather(coords?: { latitude: number; longitude: number }): Promise<Weather | null> {
   const { latitude, longitude } = coords ?? TAMPA;
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${latitude.toFixed(3)}&longitude=${longitude.toFixed(3)}` +
-    `&current=temperature_2m,weather_code&temperature_unit=fahrenheit`;
+    `&current=temperature_2m,weather_code&temperature_unit=fahrenheit` +
+    `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=2&timezone=auto`;
   try {
     const r = await fetch(url);
     if (!r.ok) return null;
     const j = await r.json();
-    return { tempF: Math.round(j.current.temperature_2m), label: WMO[j.current.weather_code] ?? '' };
+    const day = (i: number): DayWeather | undefined => j.daily?.time?.[i] ? {
+      hi: Math.round(j.daily.temperature_2m_max[i]), lo: Math.round(j.daily.temperature_2m_min[i]),
+      label: WMO[j.daily.weather_code[i]] ?? '', rain: Math.round(j.daily.precipitation_probability_max[i] ?? 0),
+    } : undefined;
+    return { tempF: Math.round(j.current.temperature_2m), label: WMO[j.current.weather_code] ?? '', today: day(0), tomorrow: day(1) };
   } catch {
     return null;
   }
@@ -71,6 +77,7 @@ export async function getAgenda(calendarUrl: string): Promise<Agenda | null> {
     if (j.error === 'wrong key') { agendaError = 'Password does not match line 5 of the script (after key=).'; return null; }
     if (!Array.isArray(j.today)) { agendaError = 'The script is not the NOVA code. Paste it in, save, then New deployment.'; return null; }
     return {
+      connected: true,
       today: j.today.map((e: AgendaItem) => ({ time: String(e.time), title: String(e.title) })),
       tomorrow: String(j.tomorrow ?? ''),
       unread: typeof j.unread === 'number' ? j.unread : null,

@@ -15,6 +15,7 @@ export type NowPlaying = {
   progressMs: number;
   durationMs: number;
   volume: number | null;
+  canSetVolume: boolean;
   device: string;
   coverUrl: string;
   upNext: string;
@@ -66,8 +67,16 @@ export async function finishLogin(): Promise<SpotifyAuth | { error: string } | n
   return { clientId: saved.clientId, refreshToken: j.refresh_token };
 }
 
-async function token(): Promise<string> {
-  if (access.token && Date.now() < access.expires) return access.token;
+// Only one sign-in renewal at a time: Spotify replaces the renewal key each time it is used,
+// so two at once would break the connection.
+let renewing: Promise<string> | null = null;
+function token(): Promise<string> {
+  if (access.token && Date.now() < access.expires) return Promise.resolve(access.token);
+  renewing ??= renew().finally(() => { renewing = null; });
+  return renewing;
+}
+
+async function renew(): Promise<string> {
   if (!auth.clientId || !auth.refreshToken) throw new Error('not connected');
   const r = await fetch(`${AUTH}/api/token`, {
     method: 'POST',
@@ -86,7 +95,7 @@ async function token(): Promise<string> {
 
 // Spotify allows personal apps only a small number of requests. When it says "slow down"
 // (error 429), stop asking until it allows us again, and wait longer each time.
-let pausedUntil = 0;
+let pausedUntil = Number(localStorage.getItem('nova.spotify.pausedUntil')) || 0; // survives reopening NOVA
 let backoffSec = 60;
 const slowMsg = () => `Spotify asked NOVA to slow down. Trying again in ${Math.max(1, Math.ceil((pausedUntil - Date.now()) / 60000))} min.`;
 export const isSlowedDown = () => Date.now() < pausedUntil;
@@ -99,14 +108,24 @@ async function api(path: string, method = 'GET'): Promise<any> {
     const secs = ra > 0 ? ra : backoffSec;
     backoffSec = Math.min(backoffSec * 2, 30 * 60);
     pausedUntil = Date.now() + secs * 1000;
+    localStorage.setItem('nova.spotify.pausedUntil', String(pausedUntil));
     throw new Error(slowMsg());
   }
   backoffSec = 60;
   if (r.status === 204) return null;
-  if (r.status === 403) throw new Error('Spotify Premium is needed to control music.');
-  if (r.status === 404 && method !== 'GET') throw new Error('Open Spotify on your phone and play something first.');
-  if (!r.ok) throw new Error(`Spotify error ${r.status}`);
-  return r.headers.get('content-type')?.includes('json') ? r.json() : null;
+  if (r.status === 401) access = { token: '', expires: 0 }; // sign in afresh on the next try
+  if (!r.ok) {
+    const err = (await r.json().catch(() => null))?.error ?? {};
+    const reason = `${err.reason ?? ''} ${err.message ?? ''}`;
+    if (r.status === 403 && /premium/i.test(reason)) throw new Error('Spotify says this needs Premium.');
+    if (r.status === 403 && /volume/i.test(reason)) throw new Error('Use the volume buttons on your phone.');
+    if (r.status === 403 && /regist/i.test(reason)) throw new Error('Add your email in Spotify: User Management.');
+    if (r.status === 404 && method !== 'GET') throw new Error('Open Spotify on your phone and play something first.');
+    throw new Error(`Spotify error ${r.status}${err.message ? ': ' + err.message : ''}`);
+  }
+  // Button presses may answer with something that isn't JSON even when they worked.
+  if (method !== 'GET') return null;
+  return r.json();
 }
 
 const contextNames = new Map<string, string>();
@@ -167,6 +186,7 @@ async function fetchNowPlaying(): Promise<NowPlaying | null> {
       progressMs: p.progress_ms ?? 0,
       durationMs: it.duration_ms ?? 0,
       volume: p.device?.volume_percent ?? null,
+      canSetVolume: p.device?.supports_volume !== false && p.device?.type !== 'Smartphone',
       device: p.device?.name ?? '',
       coverUrl: cover?.url ?? '',
       upNext: lastQueue.next,

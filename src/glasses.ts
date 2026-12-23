@@ -1,8 +1,10 @@
 // Builds the glasses screens (576 x 288 px, 27 px line height, green text, brightness 0-4).
 import { pxTruncate, getTextWidth } from '@evenrealities/pretext';
 import type { Agenda, Weather, Note, Reminder } from './data';
-import type { NowPlaying } from './spotify';
+import type { Control, NowPlaying } from './spotify';
 import { mmss } from './spotify';
+import { ROWS, TILES, labelRow, labelY } from './grid';
+import type { AppId } from './grid';
 
 export const W = 576;
 export const H = 288;
@@ -10,23 +12,10 @@ const PAD = 4;
 const BORDER = 1;
 const inner = (w: number) => w - 2 * (PAD + BORDER);
 
-// Container ids for the home page (kept stable so text can be updated in place).
-export const ID = { statusL: 1, statusR: 2, calendar: 3, todo: 4, music: 5, menu: 10, menuInfo: 11, page: 20, notesList: 30, notesInfo: 31, note: 32, reminder: 33, musicArt: 6, input: 7, bigArt: 40, controls: 41, player: 42 };
-
-export type HomeData = {
-  now: Date;
-  weather: Weather | null;
-  agenda: Agenda;
-  todos: string[];
-  nextReminder: Reminder | null;
-  music: MusicState;
-  focus: HomeFocus;
-};
+// Container ids (kept stable so text can be updated in place).
+export const ID = { status: 1, input: 2, labels: 3, tiles: 10, page: 20, notesList: 30, notesInfo: 31, note: 32, reminder: 33, bigArt: 40, controls: 41, player: 42 };
 
 export type MusicState = { connected: boolean; np: NowPlaying | null; error: string };
-
-export const PAGES = ['HOME', 'ASK', 'MUSIC', 'ALERTS', 'MAPS', 'NOTES', 'RECORD'] as const;
-export type PageName = (typeof PAGES)[number];
 
 const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -37,48 +26,6 @@ export function clockText(now: Date, weather: Weather | null): string {
   const date = `${DAYS[now.getDay()]} ${now.getDate()} ${MONTHS[now.getMonth()]}`;
   const wx = weather ? `  ${weather.tempF}°F ${weather.label}` : '';
   return `${time}  ${date}${wx}`;
-}
-
-// Right-align the clock by moving its container, since text is left-aligned.
-export function clockBox(text: string) {
-  const width = Math.min(getTextWidth(text) + 2 * 2 + 14, 400);
-  return { xPosition: W - width, width };
-}
-
-function statusLeft(unread: number | null) {
-  return unread && unread > 0 ? `≡   ● ${unread} email` : '≡';
-}
-
-// Home focus: swipe moves it, tap opens it. Border + padding stay the same total size,
-// so text never re-wraps when the highlight moves.
-export const HOME_FOCUS = ['calendar', 'todo', 'music'] as const;
-export type HomeFocus = (typeof HOME_FOCUS)[number];
-const ring = (on: boolean) => on
-  ? { borderWidth: 2, borderColor: 4, borderRadius: 6, paddingLength: PAD - 1 }
-  : { borderWidth: 1, borderColor: 1, borderRadius: 6, paddingLength: PAD };
-
-function calendarText(agenda: Agenda): string {
-  const w = inner(292);
-  const lines = ['CALENDAR · TODAY'];
-  const items = agenda.today.length ? agenda.today : [{ time: '', title: 'Nothing else today' }];
-  // Never more than fits in the box (8 lines), so the box itself never scrolls.
-  let room = agenda.tomorrow ? 6 : 7;
-  const more = items.length > room ? items.length - (room - 1) : 0;
-  if (more) room -= 1;
-  for (const e of items.slice(0, room)) {
-    lines.push(pxTruncate(e.time ? `${e.time}  ${e.title}` : `       ${e.title}`, w));
-  }
-  if (more) lines.push(`       +${more} more · tap to see all`);
-  if (agenda.tomorrow) lines.push(pxTruncate(`TOMORROW  ${agenda.tomorrow}`, w));
-  return lines.join('\n');
-}
-
-function todoText(todos: string[], next: Reminder | null): string {
-  const w = inner(276);
-  const room = next ? 2 : 3;
-  const list = todos.length ? todos.slice(0, room).map(t => pxTruncate(`□ ${t}`, w)) : ['All done'];
-  if (next) list.push(pxTruncate(`● ${whenText(next.at)} ${next.text}`, w));
-  return [`TO-DO · ${todos.length}`, ...list].join('\n');
 }
 
 // '2026-12-19T18:30' -> '18:30' today, 'SUN 18:30' within a week, '24 DEC 18:30' later.
@@ -94,80 +41,67 @@ export function whenText(at: string, now = new Date()): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${t}`;
 }
 
-// Home widget. With a cover, the text is pushed right with spaces so the picture fits on the left.
-export const HOME_ART = 112;
-export function homeMusicText(m: MusicState): string {
-  if (!m.connected) return ['MUSIC', '♪ Connect Spotify', '   on the phone screen'].join('\n');
-  if (!m.np) return ['MUSIC', '♪ Nothing playing', m.error ? pxTruncate(m.error, inner(276)) : '   Play in Spotify'].join('\n');
-  const w = inner(276);
-  const np = m.np;
-  return [
-    np.isPlaying ? '▶ PLAYING' : '││ PAUSED',
-    pxTruncate(np.title, w),
-    pxTruncate(np.artist, w),
-    `${mmss(np.progressMs)} / ${mmss(np.durationMs)}`,
-  ].join('\n');
-}
-
 const box = { borderWidth: BORDER, borderColor: 2, borderRadius: 6, paddingLength: PAD };
 
-export function homePage(d: HomeData) {
-  const clock = clockText(d.now, d.weather);
-  const cb = clockBox(clock);
-  return homeLayout(d, clock, cb);
+// One status line, always the same box, so it can be updated in place.
+export function statusText(now: Date, weather: Weather | null, unread: number | null): string {
+  return clockText(now, weather) + (unread ? `   ● ${unread} email` : '');
 }
 
-function homeLayout(d: HomeData, clock: string, cb: { xPosition: number; width: number }) {
+export function homePage(status: string, selected: number) {
+  const text = [
+    { containerID: ID.status, containerName: 'status', xPosition: 0, yPosition: 0, width: 566, height: 31, paddingLength: 2, content: status, isEventCapture: 0 },
+    ...Array.from({ length: ROWS }, (_, r) => ({
+      containerID: ID.labels + r, containerName: `labels${r}`, xPosition: 0, yPosition: labelY(r), width: W, height: 28, paddingLength: 0, content: labelRow(r, selected), isEventCapture: 0,
+    })),
+    // Invisible swipe catcher: 2 px wide so the glasses' scroll bar has nowhere to show,
+    // one line tall so every swipe is reported.
+    { containerID: ID.input, containerName: 'input', xPosition: 573, yPosition: 2, width: 2, height: 28, paddingLength: 0, content: ' ', isEventCapture: 1 },
+  ];
+  const images = TILES.map((t, i) => ({ containerID: ID.tiles + i, containerName: `tile${i}`, xPosition: t.x, yPosition: t.y, width: t.w, height: t.h }));
   return {
-    containerTotalNum: 6,
-    textObject: [
-      { containerID: ID.statusL, containerName: 'status-left', xPosition: 0, yPosition: 0, width: 200, height: 33, paddingLength: 2, content: statusLeft(d.agenda.unread), isEventCapture: 0 },
-      // Invisible input catcher: a 2-px-wide, one-line box in the empty gap of the top bar, so the
-      // glasses' scroll indicator has nowhere visible to appear. One line tall so every swipe is reported.
-      { containerID: ID.input, containerName: 'input', xPosition: 295, yPosition: 2, width: 2, height: 28, paddingLength: 0, content: ' ', isEventCapture: 1 },
-      { containerID: ID.statusR, containerName: 'status-right', xPosition: cb.xPosition, yPosition: 0, width: cb.width, height: 33, paddingLength: 2, content: clock, isEventCapture: 0 },
-      { containerID: ID.calendar, containerName: 'calendar', xPosition: 0, yPosition: 36, width: 292, height: 252, ...ring(d.focus === 'calendar'), content: calendarText(d.agenda), isEventCapture: 0 },
-      { containerID: ID.todo, containerName: 'todo', xPosition: 300, yPosition: 36, width: 276, height: 118, ...ring(d.focus === 'todo'), content: todoText(d.todos, d.nextReminder), isEventCapture: 0 },
-      { containerID: ID.music, containerName: 'music', xPosition: 300, yPosition: 160, width: 276, height: 128, ...ring(d.focus === 'music'), content: homeMusicText(d.music), textColor: d.music.np ? 4 : 3, isEventCapture: 0 },
-    ],
+    containerTotalNum: text.length + images.length,
+    // Names are stacked above the icon pictures.
+    imageObject: images.map((c, i) => ({ ...c, zOrderIndex: i })),
+    textObject: text.map((c, i) => ({ ...c, zOrderIndex: images.length + i })),
   };
 }
 
-export function menuPage(selected: number) {
-  return {
-    containerTotalNum: 2,
-    listObject: [{
-      containerID: ID.menu, containerName: 'menu', xPosition: 0, yPosition: 0, width: 220, height: H,
-      borderWidth: 1, borderColor: 4, borderRadius: 6, paddingLength: 6,
-      itemContainer: { itemCount: PAGES.length, itemWidth: 200, isItemSelectBorderEn: 1, itemName: [...PAGES] },
-      isEventCapture: 1,
-    }],
-    textObject: [{
-      containerID: ID.menuInfo, containerName: 'menu-info', xPosition: 236, yPosition: 0, width: 340, height: H, paddingLength: 8,
-      content: menuInfo(selected), textColor: 2, isEventCapture: 0,
-    }],
-  };
-}
-
-export function menuInfo(selected: number): string {
-  void selected;
-  return ['NOVA', '', 'Swipe: move', 'Tap: open', 'Double-tap: back to Home', '', 'Hold: menu', '', `build ${__BUILD__}`].join('\n');
-}
-
-export function placeholderPage(name: PageName) {
-  const text: Record<string, string> = {
-    ASK: 'Chat with Claude.\nComes with the voice build.',
-    ALERTS: 'Your notifications list.\nThe G2 still pops up new ones.',
-    MAPS: 'Mini map, search and ETA.\nComes in a later build.',
-    RECORD: 'Record & analyze sessions.\nComes in a later build.',
-  };
+function textPage(content: string) {
   return {
     containerTotalNum: 1,
-    textObject: [{
-      containerID: ID.page, containerName: 'page', xPosition: 0, yPosition: 0, width: W, height: H, ...box, paddingLength: 12,
-      content: `${name}\n\n${text[name] ?? ''}\n\nHold: menu   Double-tap: Home`, isEventCapture: 1,
-    }],
+    textObject: [{ containerID: ID.page, containerName: 'page', xPosition: 0, yPosition: 0, width: W, height: H, ...box, paddingLength: 10, content, isEventCapture: 1 }],
   };
+}
+
+export function soonPage(id: AppId) {
+  const text: Partial<Record<AppId, string>> = {
+    ask: 'ASK\n\nTalk to Claude and read the answer here.\nNot built yet: it needs an API key first.',
+    maps: 'MAPS\n\nSpeed, distance and arrival time.\nNot built yet.',
+    record: 'RECORD\n\nLive captions, summary and notes.\nNot built yet: it uses the same key as Ask.',
+  };
+  return textPage(`${text[id] ?? ''}\n\nDouble-tap: Home`);
+}
+
+export function weatherPage(w: Weather | null) {
+  if (!w) return textPage('WEATHER\n\nCould not get the weather.\nIt tries again every 10 minutes.\n\nDouble-tap: Home');
+  const day = (name: string, d?: Weather['today']) => d ? `${name}   ${d.hi}° / ${d.lo}°   ${d.label}   rain ${d.rain}%` : '';
+  return textPage(['WEATHER', '', `Now   ${w.tempF}°F ${w.label}`, '', day('Today', w.today), day('Tomorrow', w.tomorrow), '', 'Double-tap: Home'].join('\n'));
+}
+
+export function alertsPage(agenda: Agenda, reminders: Reminder[], now = new Date()) {
+  const w = inner(W) - 12;
+  const today = whenText;
+  const lines: string[] = [];
+  for (const r of reminders.filter(r => !r.done && r.at).sort((a, b) => a.at.localeCompare(b.at))) {
+    if (new Date(r.at) <= now) lines.push(`● REMINDER DUE  ${today(r.at, now)}  ${r.text}`);
+  }
+  const hhmm = `${two(now.getHours())}:${two(now.getMinutes())}`;
+  const next = agenda.connected ? agenda.today.find(e => /^\d\d:\d\d$/.test(e.time) && e.time >= hhmm) : undefined;
+  if (next) lines.push(`● NEXT EVENT  ${next.time}  ${next.title}`);
+  if (agenda.unread) lines.push(`● EMAIL  ${agenda.unread} unread`);
+  if (!lines.length) lines.push('Nothing needs you right now.');
+  return textPage(['ALERTS', '', ...lines.map(l => pxTruncate(l, w)), '', 'Double-tap: Home'].join('\n'));
 }
 
 // ---------- Notes ----------
@@ -186,17 +120,16 @@ function itemLabel(it: NotesItem): string {
   return pxTruncate(`□ ${it.n.title || it.n.body.split('\n')[0] || 'Untitled'}`, w);
 }
 
-export function notesPage(items: NotesItem[]) {
+export function notesPage(items: NotesItem[], title: 'NOTES' | 'REMINDERS') {
   if (!items.length) {
     return {
       containerTotalNum: 1,
       textObject: [{
         containerID: ID.page, containerName: 'page', xPosition: 0, yPosition: 0, width: W, height: H, ...box, paddingLength: 12,
-        content: 'NOTES\n\nNo notes or reminders yet.\nAdd them on your phone in the\nNOVA screen of the Even app.\n\nHold: menu   Double-tap: Home', isEventCapture: 1,
+        content: `${title}\n\nNothing here yet.\nAdd some on your phone in the\nNOVA screen of the Even app.\n\nDouble-tap: Home`, isEventCapture: 1,
       }],
     };
   }
-  const reminders = items.filter(i => i.kind === 'reminder').length;
   return {
     containerTotalNum: 2,
     listObject: [{
@@ -207,7 +140,7 @@ export function notesPage(items: NotesItem[]) {
     }],
     textObject: [{
       containerID: ID.notesInfo, containerName: 'notes-info', xPosition: LIST_W + 12, yPosition: 0, width: W - LIST_W - 12, height: H, paddingLength: 8,
-      content: ['NOTES', '', `● ${reminders} reminder${reminders === 1 ? '' : 's'}`, `□ ${items.length - reminders} note${items.length - reminders === 1 ? '' : 's'}`, '', 'Tap: open', 'Double-tap: Home'].join('\n'),
+      content: [title, '', `${items.length} ${title === 'NOTES' ? 'saved' : 'open'}`, '', 'Tap: open', 'Double-tap: Home'].join('\n'),
       textColor: 2, isEventCapture: 0,
     }],
   };
@@ -239,7 +172,11 @@ export function reminderPopup(r: Reminder) {
 
 // ---------- Music ----------
 export const BIG_ART = 136;
-export const CONTROLS = ['Play/Pause', '▶▶  Next', '◀◀  Back', 'VOL +', 'VOL -'] as const;
+// Phones don't let other apps change Spotify's volume, so those buttons only show when they work.
+export const controlsFor = (np: NowPlaying | null): [string, Control][] => [
+  ['Play/Pause', 'toggle'], ['▶▶  Next', 'next'], ['◀◀  Back', 'prev'],
+  ...(np?.canSetVolume ? [['VOL +', 'volUp'], ['VOL -', 'volDown']] as [string, Control][] : []),
+];
 
 function bar(np: NowPlaying, width: number): string {
   const n = Math.max(6, Math.floor(width / Math.max(1, getTextWidth('■'))) - 1);
@@ -249,7 +186,7 @@ function bar(np: NowPlaying, width: number): string {
 
 export function playerText(m: MusicState): string {
   const w = inner(W - 152);
-  if (!m.np) return ['MUSIC', '', m.error || 'Nothing playing.', 'Start music in Spotify on your phone,', 'then come back here.', '', 'Hold: menu   Double-tap: Home'].map(l => pxTruncate(l, w)).join('\n');
+  if (!m.np) return ['MUSIC', '', m.error || 'Nothing playing.', 'Start music in Spotify on your phone,', 'then come back here.', '', 'Double-tap: Home'].map(l => pxTruncate(l, w)).join('\n');
   const np = m.np;
   const left = mmss(np.progressMs);
   const right = mmss(np.durationMs);
@@ -260,7 +197,7 @@ export function playerText(m: MusicState): string {
     np.context ? pxTruncate(`From  ${np.context}`, w) : '',
     `${left}  ${bar(np, w - getTextWidth(`${left}    ${right}`))}  ${right}`,
     '',
-    pxTruncate(`VOL ${np.volume ?? '–'}%`, w),
+    np.canSetVolume ? `VOL ${np.volume ?? 0}%` : 'VOLUME  use your phone buttons',
     m.error ? pxTruncate(`! ${m.error}`, w) : np.upNext ? pxTruncate(`UP NEXT  ${np.upNext}`, w) : '',
   ].join('\n');
 }
@@ -271,7 +208,7 @@ export function musicPage(m: MusicState) {
       containerTotalNum: 1,
       textObject: [{
         containerID: ID.page, containerName: 'page', xPosition: 0, yPosition: 0, width: W, height: H, ...box, paddingLength: 12,
-        content: 'MUSIC\n\nSpotify is not connected yet.\nOn your phone, open NOVA in the Even app\nand tap Connect Spotify.\n\nHold: menu   Double-tap: Home', isEventCapture: 1,
+        content: 'MUSIC\n\nSpotify is not connected yet.\nOn your phone, open NOVA in the Even app\nand tap Connect Spotify.\n\nDouble-tap: Home', isEventCapture: 1,
       }],
     };
   }
@@ -281,7 +218,7 @@ export function musicPage(m: MusicState) {
     listObject: [{
       containerID: ID.controls, containerName: 'controls', xPosition: 0, yPosition: 144, width: 148, height: H - 144,
       borderWidth: 1, borderColor: 4, borderRadius: 6, paddingLength: 4,
-      itemContainer: { itemCount: CONTROLS.length, itemWidth: 136, isItemSelectBorderEn: 1, itemName: [...CONTROLS] },
+      itemContainer: { itemCount: controlsFor(m.np).length, itemWidth: 136, isItemSelectBorderEn: 1, itemName: controlsFor(m.np).map(c => c[0]) },
       isEventCapture: 1,
     }],
     textObject: [{
