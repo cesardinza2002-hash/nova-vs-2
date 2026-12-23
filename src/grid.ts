@@ -4,8 +4,8 @@ import { getTextWidth } from '@evenrealities/pretext';
 import { paintIcon } from './icons';
 import type { Live } from './icons';
 
-export type AppId = 'calendar' | 'todo' | 'notes' | 'reminders' | 'music' | 'weather' | 'alerts' | 'ask' | 'maps' | 'record';
-type App = { id: AppId; label: string; soon?: boolean };
+export type AppId = 'calendar' | 'todo' | 'notes' | 'reminders' | 'music' | 'weather' | 'alerts' | 'ask' | 'maps' | 'record' | 'translate' | 'briefing';
+type App = { id: AppId; label: string };
 
 export const APPS: App[] = [
   { id: 'calendar', label: 'Calendar' },
@@ -15,9 +15,11 @@ export const APPS: App[] = [
   { id: 'music', label: 'Music' },
   { id: 'weather', label: 'Weather' },
   { id: 'alerts', label: 'Alerts' },
-  { id: 'ask', label: 'Ask', soon: true },
+  { id: 'ask', label: 'Ask' },
   { id: 'maps', label: 'Maps' },
-  { id: 'record', label: 'Record', soon: true },
+  { id: 'record', label: 'Record' },
+  { id: 'translate', label: 'Translate' },
+  { id: 'briefing', label: 'Briefing' },
 ];
 
 export const COLS = 5;
@@ -72,7 +74,7 @@ export async function tileBytes(tile: number, selected: number, live: Live): Pro
   g.fillStyle = '#000';
   g.fillRect(0, 0, t.w, t.h);
   g.translate(-t.x, -t.y);
-  APPS.forEach((a, i) => { if (onTile(tile, i)) { const p = centre(i); paintIcon(g, a.id, p.x, p.y, i === selected, !!a.soon, live); } });
+  APPS.forEach((a, i) => { if (onTile(tile, i)) { const p = centre(i); paintIcon(g, a.id, p.x, p.y, i === selected, live); } });
   const png: Blob = await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('icon image'))), 'image/png'));
   const bytes = Array.from(new Uint8Array(await png.arrayBuffer()));
   cache.set(key, bytes);

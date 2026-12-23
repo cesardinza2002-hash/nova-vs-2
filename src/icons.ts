@@ -143,10 +143,28 @@ const ART: Record<AppId, (g: G, live: Live) => void> = {
     for (const y of [10, 13.5, 17]) line(g, [20.5, y, 27.500, y], 1.4, grey(70));
     g.fillStyle = grey(70); g.fillRect(17, 21, 14, 1.6);
   },
+  // Two overlapping cards: A and ñ.
+  translate(g) {
+    back(g, 90, 35);
+    box(g, 21, 18, 23, 24, 5, grey(135));
+    text(g, 'ñ', 34, 30, 19, '#000');
+    box(g, 3, 4, 27, 27, 6, '#000');
+    box(g, 4.5, 5.5, 24, 24, 5, down(g, 5, 30, 255, 200));
+    text(g, 'A', 16.5, 18.5, 19, '#000');
+  },
+  // Sun rising over a short list.
+  briefing(g) {
+    back(g, 120, 45);
+    for (let i = 1; i < 8; i++) { const a = Math.PI + i * Math.PI / 8; line(g, [24 + 15 * Math.cos(a), 23 + 15 * Math.sin(a), 24 + 18.5 * Math.cos(a), 23 + 18.5 * Math.sin(a)], 2.2, '#fff'); }
+    g.beginPath(); g.arc(24, 23, 11, Math.PI, 0); g.closePath(); g.fillStyle = '#fff'; g.fill();
+    box(g, 4, 25, 40, 19, 4, '#000');
+    box(g, 5.5, 26.5, 37, 16.5, 3, down(g, 26, 43, 255, 190));
+    for (const [y, w] of [[31, 27], [35, 21], [39, 25]]) line(g, [10, y, 10 + w, y], 1.6, '#000');
+  },
 };
 
 // Paint one icon centred at (cx, cy). The selected one is bigger, full brightness, with a bright rim.
-export function paintIcon(g: G, id: AppId, cx: number, cy: number, selected: boolean, soon: boolean, live: Live) {
+export function paintIcon(g: G, id: AppId, cx: number, cy: number, selected: boolean, live: Live) {
   const size = selected ? 56 : 46;
   g.save();
   g.translate(cx - size / 2, cy - size / 2);
@@ -156,7 +174,7 @@ export function paintIcon(g: G, id: AppId, cx: number, cy: number, selected: boo
   g.scale(size / 48, size / 48);
   ART[id](g, live);
   g.restore();
-  if (!selected) { g.fillStyle = `rgba(0,0,0,${soon ? 0.55 : 0.32})`; g.fillRect(0, 0, size, size); }
+  if (!selected) { g.fillStyle = 'rgba(0,0,0,0.32)'; g.fillRect(0, 0, size, size); }
   g.restore();
   if (selected) {
     g.save();

@@ -10,6 +10,9 @@ export type Reminder = { id: string; text: string; at: string; done: boolean; sh
 export type Email = { from: string; subject: string; text: string; time: string };
 
 export type Settings = {
+  serverUrl: string;   // the user's own NOVA server
+  serverToken: string; // its password
+  micOff: boolean;     // blocks the microphone everywhere (for work)
   places: Place[];
   travel: Mode;
   calendarUrl: string; // Apps Script web-app URL, including ?key=...
@@ -26,6 +29,9 @@ export type DayWeather = { hi: number; lo: number; label: string; rain: number }
 export type Weather = { tempF: number; label: string; today?: DayWeather; tomorrow?: DayWeather };
 
 export const DEFAULT_SETTINGS: Settings = {
+  serverUrl: '',
+  serverToken: '',
+  micOff: false,
   places: [],
   travel: 'car',
   calendarUrl: '',

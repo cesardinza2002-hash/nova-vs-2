@@ -2,21 +2,29 @@ import { waitForEvenAppBridge, OsEventTypeList, AppLocationAccuracy, StartUpPage
 import type { AppLocation, EvenAppBridge } from '@evenrealities/even_hub_sdk';
 import { DEFAULT_SETTINGS, newId, agendaError, getAgenda, getWeather, sampleAgenda } from './data';
 import type { Agenda, Reminder, Settings, Weather } from './data';
-import { homePage, statusText, calendarPage, todoPage, soonPage, weatherPage, alertsPage, alertPage, alertItems, placesPage, routePage, routeText, DAYS, clockText, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, controlsFor, BIG_ART } from './glasses';
+import { homePage, statusText, calendarPage, todoPage, weatherPage, alertsPage, alertPage, alertItems, placesPage, routePage, routeText, DAYS, clockText, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, controlsFor, BIG_ART } from './glasses';
 import type { AlertItem, NotesItem, MusicState } from './glasses';
 import { APPS, ROWS, TILES, labelRow, tileBytes, tileKey, hasSelected } from './grid';
 import type { AppId } from './grid';
+import type { Ctx, NovaApp } from './app';
+import { connectMic, onAudio, stopMic } from './voice';
+import makeAsk from './apps/ask';
+import makeRecord from './apps/record';
+import makeTranslate from './apps/translate';
+import makeBriefing from './apps/briefing';
 import * as maps from './maps';
 import type { Mode, Place, Pos, Route } from './maps';
 import { useAuth, startLogin, finishLogin, nowPlaying, estimate, isSlowedDown, control, coverBytes, spotifyError, REDIRECT } from './spotify';
 import type { Control } from './spotify';
 
+// Apps that live in their own file (see app.ts).
+type ModuleId = 'ask' | 'record' | 'translate' | 'briefing';
 type Screen =
   | { kind: 'home' }
-  | { kind: Exclude<AppId, 'ask' | 'record'> }
+  | { kind: Exclude<AppId, ModuleId> }
   | { kind: 'alert'; item: AlertItem }
   | { kind: 'route' }
-  | { kind: 'soon'; app: AppId }
+  | { kind: 'app'; id: ModuleId }
   | { kind: 'note'; item: NotesItem; back: 'notes' | 'reminders' }
   | { kind: 'popup'; id: string; back: Screen };
 
@@ -54,7 +62,11 @@ let drawing = false;
 let pending: Screen | null = null;
 let dirty = false; // something small changed: update Home or the route in place, without a redraw
 async function show(screen: Screen) {
+  const old = state.screen;
   state.screen = screen;
+  if (old.kind === 'app' && screen.kind !== 'popup' && !(screen.kind === 'app' && screen.id === old.id)) modules[old.id].close?.();
+  // Leaving through a reminder pop-up: close the app underneath too.
+  if (old.kind === 'popup' && old.back.kind === 'app' && !(screen.kind === 'app' && screen.id === old.back.id)) modules[old.back.id].close?.();
   if (nav && screen.kind !== 'route' && screen.kind !== 'popup') stopNav();
   pending = screen;
   await pump();
@@ -72,10 +84,21 @@ async function pump() {
         if (next) await draw(next);
         if (state.screen.kind === 'home' && !pending) await updateHome();
         if (state.screen.kind === 'route' && !pending) await updateRoute();
+        if (state.screen.kind === 'app' && !pending) await sendLateText();
       } catch (err) { debug('draw error: ' + String(err)); }
     }
   } finally {
     drawing = false;
+  }
+}
+
+// Quick text changes asked for by an app: only the newest text of each box is sent.
+const lateText = new Map<number, { name: string; content: string }>();
+async function sendLateText() {
+  for (const [containerID, { name, content }] of [...lateText]) {
+    lateText.delete(containerID);
+    if (pending) return;
+    await bridge?.textContainerUpgrade({ containerID, containerName: name, content } as never);
   }
 }
 
@@ -126,6 +149,7 @@ async function draw(screen: Screen) {
     sentText = { [ID.status]: homeStatus() };
     for (let r = 0; r < ROWS; r++) sentText[ID.labels + r] = labelRow(r, state.selected);
   }
+  lateText.clear();
   if (screen.kind === 'route' && nav) { nav.sentText = navText(); nav.sentMap = ['', '']; }
   const page = render(screen);
   if (!state.started) {
@@ -150,6 +174,54 @@ async function sendArt(screen: Screen) {
   if (!data || pending || state.screen !== screen) return;
   await bridge.updateImageRawData({ containerID: ID.bigArt, containerName: 'big-art', imageData: data } as never);
 }
+
+// ---------- apps in their own file ----------
+const showing = (id: ModuleId) => state.screen.kind === 'app' && state.screen.id === id;
+function ctxFor(id: ModuleId): Ctx {
+  const key = (k: string) => `nova.${id}.${k}`;
+  return {
+    get settings() { return state.settings; },
+    save: () => saveSettings(state.settings),
+    async load(k, fallback) {
+      try {
+        const raw = bridge ? await bridge.getLocalStorage(key(k)) : localStorage.getItem(key(k));
+        return raw ? JSON.parse(raw) : fallback;
+      } catch { return fallback; }
+    },
+    async store(k, value) {
+      const raw = value === undefined ? '' : JSON.stringify(value);
+      if (bridge) await bridge.setLocalStorage(key(k), raw);
+      else localStorage.setItem(key(k), raw);
+    },
+    data: () => ({ agenda: state.agenda, weather: state.weather }),
+    redraw() { if (showing(id)) show(state.screen); },
+    setText(cid, name, content) {
+      if (!showing(id)) return;
+      lateText.set(cid, { name, content });
+      touch();
+    },
+    async navigateTo(query) {
+      const wanted = query.trim().toLowerCase();
+      const saved = state.settings.places.find(p => p.name.toLowerCase() === wanted);
+      if (saved) { startNav(saved); return ''; }
+      try {
+        const l = bridge ? await bridge.getAppLocation({ accuracy: AppLocationAccuracy.Low, timeoutMs: 4000 }).catch(() => null) : null;
+        const [f] = await maps.findPlaces(query, l ? toPos(l) : null);
+        if (!f) return `I could not find ${query}.`;
+        startNav({ id: newId(), name: query, ...f });
+        return '';
+      } catch { return 'The address search did not answer.'; }
+    },
+    phoneChanged() { renderTodos(); renderReminders(); renderNotes(); },
+    debug: msg => debug(`${id}: ${msg}`),
+  };
+}
+const modules: Record<ModuleId, NovaApp> = {
+  ask: makeAsk(ctxFor('ask')),
+  record: makeRecord(ctxFor('record')),
+  translate: makeTranslate(ctxFor('translate')),
+  briefing: makeBriefing(ctxFor('briefing')),
+};
 
 // ---------- navigation ----------
 type Nav = {
@@ -325,7 +397,7 @@ function render(screen: Screen): object {
     case 'notes': return notesPage(notesItems([], settings.notes), 'NOTES');
     case 'reminders': return notesPage(notesItems(settings.reminders, []), 'REMINDERS');
     case 'note': return notePage(screen.item);
-    case 'soon': return soonPage(screen.app);
+    case 'app': return modules[screen.id].page();
     case 'popup': {
       const r = settings.reminders.find(x => x.id === screen.id);
       return r ? reminderPopup(r) : render(screen.back);
@@ -375,8 +447,8 @@ async function tickClock() {
 
 function openApp(i: number) {
   const app = APPS[i];
-  if (app.id === 'ask' || app.id === 'record') show({ kind: 'soon', app: app.id });
-  else show({ kind: app.id });
+  if (app.id in modules) { const id = app.id as ModuleId; modules[id].open?.(); show({ kind: 'app', id }); return; }
+  show({ kind: app.id as Exclude<AppId, ModuleId> });
   if (app.id === 'music') pollMusic(true);
 }
 
@@ -387,6 +459,7 @@ const SWIPE_GAP_MS = 400;
 let lastSwipe = 0;
 
 function onEvent(e: any) {
+  if (e.audioEvent) { onAudio(e.audioEvent); return; }
   const ev = e.listEvent ?? e.textEvent ?? e.sysEvent;
   if (!ev) return;
   const t: number | undefined = ev.eventType;
@@ -408,6 +481,12 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
   const s = state.screen;
 
   if (type === OsEventTypeList.FOREGROUND_ENTER_EVENT) { refresh(); return; }
+  if (type === OsEventTypeList.ABNORMAL_EXIT_EVENT || type === OsEventTypeList.SYSTEM_EXIT_EVENT) {
+    if (s.kind === 'app') modules[s.id].close?.();
+    if (nav) stopNav();
+    stopMic().catch(() => { /* already off */ });
+    return;
+  }
   if (s.kind === 'popup') {
     if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) { finishReminder(s.id, true).then(() => show(s.back)); return; }
     if (isTap(type) && !e.listEvent) { finishReminder(s.id, false).then(() => show(s.back)); return; }
@@ -433,6 +512,18 @@ function handleEvent(e: any, ev: any, type: number | undefined) {
     // Double-tap on Home asks the glasses to leave NOVA (they show their own question first).
     if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) { bridge?.shutDownPageContainer(1); return; }
     if (isTap(type)) openApp(state.selected);
+    return;
+  }
+  if (s.kind === 'app') {
+    const app = modules[s.id];
+    if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) { if (!app.back?.()) show({ kind: 'home' }); return; }
+    if (isTap(type)) { app.tap?.(e.listEvent ? e.listEvent.currentSelectItemIndex ?? 0 : null); return; }
+    if (!e.listEvent && (type === OsEventTypeList.SCROLL_BOTTOM_EVENT || type === OsEventTypeList.SCROLL_TOP_EVENT)) {
+      const now = Date.now();
+      if (now - lastSwipe < SWIPE_GAP_MS) return;
+      lastSwipe = now;
+      app.swipe?.(type === OsEventTypeList.SCROLL_BOTTOM_EVENT ? 1 : -1);
+    }
     return;
   }
   if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
@@ -672,6 +763,7 @@ async function setSpotify(clientId: string, refresh: string) {
 }
 
 function wirePhoneUi() {
+  for (const id of Object.keys(modules) as ModuleId[]) { const el = document.getElementById(`app-${id}`); if (el) modules[id].mountPhone?.(el); }
   wirePlaces();
   renderTodos();
   renderMusicStatus();
@@ -774,7 +866,10 @@ async function main() {
     state.music.connected = true;
   }
   if (!bridge) return;
+  connectMic({ audioControl: on => bridge!.audioControl(on), blocked: () => state.settings.micOff });
+  stopMic().catch(() => { /* was not on */ });
   bridge.onEvenHubEvent(onEvent);
+  setInterval(() => { if (state.screen.kind === 'app') modules[state.screen.id].second?.(); }, 1000);
   await show({ kind: 'home' });
   refresh();
   checkReminders();

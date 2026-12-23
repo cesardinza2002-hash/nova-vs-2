@@ -5,7 +5,6 @@ import type { Control, NowPlaying } from './spotify';
 import { mmss } from './spotify';
 import type { Mode, Place } from './maps';
 import { ROWS, TILES, labelRow, labelY } from './grid';
-import type { AppId } from './grid';
 
 export const W = 576;
 export const H = 288;
@@ -73,14 +72,6 @@ function textPage(content: string) {
     containerTotalNum: 1,
     textObject: [{ containerID: ID.page, containerName: 'page', xPosition: 0, yPosition: 0, width: W, height: H, ...box, paddingLength: 10, content, isEventCapture: 1 }],
   };
-}
-
-export function soonPage(id: AppId) {
-  const text: Partial<Record<AppId, string>> = {
-    ask: 'ASK\n\nTalk to Claude and read the answer here.\nNot built yet: it needs an API key first.',
-    record: 'RECORD\n\nLive captions, summary and notes.\nNot built yet: it uses the same key as Ask.',
-  };
-  return textPage(`${text[id] ?? ''}\n\nDouble-tap: Home`);
 }
 
 export function weatherPage(w: Weather | null) {
