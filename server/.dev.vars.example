@@ -1,0 +1,5 @@
+# The "Deploy to Cloudflare" page reads this file to know which two secrets to ask for.
+# NEVER put a real value here: this repository is public.
+# (To run the server on your own computer, copy this file to ".dev.vars" and fill that in.)
+NOVA_TOKEN=change-me
+ANTHROPIC_API_KEY=change-me
