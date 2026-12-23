@@ -2,164 +2,395 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090c0b">
   <title>NOVA</title>
-  <style>
-    :root { color-scheme: dark; }
-    body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #0b0e0d; color: #dfe7e3; }
-    main { max-width: 560px; margin: 0 auto; padding: 24px 18px 48px; display: flex; flex-direction: column; gap: 22px; }
-    h1 { margin: 0; font-size: 32px; color: #fff; letter-spacing: -.01em; }
-    h2 { margin: 0 0 8px; font-size: 18px; color: #fff; }
-    p { margin: 0; }
-    .muted { color: #a9bab2; font-size: 14px; }
-    section { background: #141a17; border: 1px solid #24312b; border-radius: 14px; padding: 16px; }
-    form { display: flex; gap: 8px; margin-top: 10px; }
-    input { flex: 1; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; border: 1px solid #33433b; background: #0b0e0d; color: #fff; font: inherit; }
-    button { min-height: 44px; padding: 0 16px; border-radius: 10px; border: 0; background: #5cf59b; color: #06110b; font: 600 15px system-ui, sans-serif; cursor: pointer; }
-    section:empty { display: none; }
-    ul { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-    li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 6px 6px 12px; border: 1px solid #24312b; border-radius: 10px; }
-    li button { background: transparent; color: #9fe8bd; border: 1px solid #2f5a43; min-height: 36px; }
-    .help { margin-top: 10px; font-size: 14px; color: #a9bab2; }
-    .help ol { margin: 6px 0 0; padding-left: 20px; }
-    .help li { display: list-item; padding: 2px 0; border: 0; border-radius: 0; }
-    a { color: #9fe8bd; }
-    code { font-size: 13px; }
-    form.stack { flex-direction: column; }
-    form.stack .row { display: flex; gap: 8px; }
-    textarea { min-height: 96px; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid #33433b; background: #0b0e0d; color: #fff; font: inherit; resize: vertical; }
-    input[type=datetime-local] { flex: 1; color-scheme: dark; }
-    li .muted { font-size: 13px; }
-    .sr { position: absolute; left: -9999px; }
-  </style>
+  <link rel="stylesheet" href="/src/phone.css">
 </head>
 <body>
-  <main>
-    <header>
-      <h1>NOVA</h1>
-      <p class="muted" id="log">Starting…</p>
-      <p class="muted" id="status"></p>
+  <!-- Shapes used more than once. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></symbol>
+    <symbol id="i-wait" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="4 4"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/><path d="m7.8 12.4 2.9 2.9 5.6-6" stroke="#06110b" stroke-width="2.2"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 2.5 22.5 21h-21Z" fill="currentColor" stroke="none"/><path d="M12 9.5v5M12 17.7v.1" stroke="#1b1300" stroke-width="2.2"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  </svg>
+
+  <main class="shell">
+    <header class="top">
+      <span class="brand">NOVA</span>
+      <span id="link" role="status">Starting…</span>
+      <p id="linkHelp" class="muted" style="flex:1 1 100%" hidden></p>
     </header>
 
-    <section aria-labelledby="todo-h">
-      <h2 id="todo-h">To-do</h2>
-      <p class="muted">Shows in the To-do app on your glasses.</p>
-      <ul id="todos"></ul>
-      <form id="todoForm">
-        <label for="todoInput" class="muted" style="position:absolute;left:-9999px">New to-do</label>
-        <input id="todoInput" placeholder="Add a to-do" autocomplete="off">
-        <button type="submit">Add</button>
-      </form>
+    <section class="browser-only">
+      <h2>You are in a web browser</h2>
+      <p>NOVA runs inside the Even Realities app on your phone, because that is what talks to your glasses.</p>
+      <p>This page is still useful for one thing: signing in to Spotify. Sign in below, copy the code you get, and paste it into NOVA in the Even app.</p>
+      <button type="button" class="quiet" id="lookAround">Look at the other screens</button>
+      <p class="muted">Anything you type there stays in this browser. It does not reach your glasses.</p>
     </section>
 
-    <section id="app-ask"></section>
-    <section id="app-record"></section>
-    <section id="app-translate"></section>
-    <section id="app-briefing"></section>
-
-    <section aria-labelledby="places-h">
-      <h2 id="places-h">Places (Maps)</h2>
-      <p class="muted">Save Home, Work or any address, then open Maps on your glasses. Saved places stay on this phone. To find addresses and routes, NOVA sends the address and your position to free OpenStreetMap services.</p>
-      <ul id="places"></ul>
-      <form id="placeForm" class="stack">
-        <label for="placeName" class="sr">Place name</label>
-        <input id="placeName" placeholder="Name, like Home" autocomplete="off">
-        <label for="placeAddress" class="sr">Address</label>
-        <input id="placeAddress" placeholder="Address or place, with the city" autocomplete="off">
-        <button type="submit">Find</button>
-      </form>
-      <p class="muted" id="placeStatus" role="status"></p>
-      <ul id="placeFound"></ul>
-      <p class="muted">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.</p>
+    <section class="mic app-only" id="micCard">
+      <input type="checkbox" role="switch" id="micOff" aria-labelledby="micTitle" aria-describedby="micHelp">
+      <span>
+        <strong id="micTitle">Microphone off (work)</strong>
+        <span class="muted" id="micHelp">While this is on, nothing in NOVA can listen. Turn it on at the hospital: NOVA must not record there.</span>
+      </span>
     </section>
 
-    <section aria-labelledby="music-h">
-      <h2 id="music-h">Music (Spotify)</h2>
-      <p class="muted" id="musicStatus" role="status">Not connected.</p>
-      <form id="spotifyForm" class="stack">
-        <label for="spotifyClientId" class="muted">Spotify Client ID</label>
-        <input id="spotifyClientId" placeholder="32 letters and numbers" autocomplete="off" autocapitalize="off" spellcheck="false">
-        <button type="submit">Connect Spotify</button>
-      </form>
-      <button type="button" id="spotifyDisconnect" hidden style="margin-top:8px;background:transparent;color:#9fe8bd;border:1px solid #2f5a43">Disconnect</button>
-      <div id="handoff" hidden class="help">
-        <label for="handoffCode">Your connect code (keep it private):</label>
-        <textarea id="handoffCode" readonly></textarea>
+    <!-- ==================== Today ==================== -->
+    <div class="panel" id="p-today" role="tabpanel" aria-labelledby="t-today" hidden>
+      <div class="lead">
+        <h1 tabindex="-1">Today</h1>
+        <p class="muted" id="glance"></p>
       </div>
-      <div class="help">
-        One-time setup, about 5 minutes (needs Spotify Premium):
-        <ol>
-          <li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> and log in with your Spotify account.</li>
-          <li>Tap <b>Create app</b>. Name: NOVA. Description: my glasses. Redirect URI: <code id="redirectUri"></code> (tap Add). Tick <b>Web API</b>, accept the terms, Save.</li>
-          <li>Copy the <b>Client ID</b> from the app page, paste it above, and tap Connect Spotify.</li>
-        </ol>
-        If Spotify doesn't come back to this screen, open this page in Safari, connect there, and paste the code it shows here:
-        <form id="codeForm">
-          <label for="connectCode" class="sr">Connect code</label>
-          <input id="connectCode" placeholder="NOVA1.…" autocomplete="off" autocapitalize="off" spellcheck="false">
-          <button type="submit">Use code</button>
-        </form>
-      </div>
-    </section>
 
-    <section aria-labelledby="rem-h">
-      <h2 id="rem-h">Reminders</h2>
-      <p class="muted">At the time, it pops up on your glasses while NOVA is open.</p>
-      <ul id="reminders"></ul>
-      <form id="reminderForm" class="stack">
-        <label for="reminderText" class="sr">Reminder</label>
-        <input id="reminderText" placeholder="Remind me to…" autocomplete="off">
-        <div class="row">
-          <label for="reminderAt" class="sr">When</label>
-          <input id="reminderAt" type="datetime-local">
+      <section aria-labelledby="todo-h">
+        <h2 id="todo-h" tabindex="-1">To-do</h2>
+        <ul id="todos"></ul>
+        <form id="todoForm">
+          <label for="todoInput" class="sr">New to-do</label>
+          <input id="todoInput" placeholder="Add a to-do" autocomplete="off" enterkeyhint="done">
           <button type="submit">Add</button>
-        </div>
-      </form>
-    </section>
+        </form>
+        <p class="say" id="todoSay" role="status"></p>
+      </section>
 
-    <section aria-labelledby="notes-h">
-      <h2 id="notes-h">Notes</h2>
-      <p class="muted">Read them on your glasses in the Notes app.</p>
-      <ul id="notes"></ul>
-      <form id="noteForm" class="stack">
-        <label for="noteTitle" class="sr">Title</label>
-        <input id="noteTitle" placeholder="Title" autocomplete="off">
-        <label for="noteBody" class="sr">Note</label>
-        <textarea id="noteBody" placeholder="Write your note…"></textarea>
-        <button type="submit">Save note</button>
-      </form>
-    </section>
+      <section aria-labelledby="rem-h">
+        <h2 id="rem-h" tabindex="-1">Reminders</h2>
+        <p class="muted">They pop up on your glasses at the time you choose, if NOVA is open then.</p>
+        <ul id="reminders"></ul>
+        <form novalidate id="reminderForm" class="stack">
+          <div class="field">
+            <label for="reminderText">Remind me to</label>
+            <input id="reminderText" autocomplete="off">
+          </div>
+          <div class="row">
+            <div class="field">
+              <label for="reminderAt">Date and time (optional)</label>
+              <input id="reminderAt" type="datetime-local">
+            </div>
+            <button type="submit">Add reminder</button>
+          </div>
+        </form>
+        <p class="say" id="reminderSay" role="status"></p>
+      </section>
 
-    <section aria-labelledby="cal-h">
-      <h2 id="cal-h">Calendar</h2>
-      <p class="muted">Paste the link to your calendar script (see the steps below).</p>
-      <form id="calForm">
-        <label for="calendarUrl" class="muted" style="position:absolute;left:-9999px">Calendar link</label>
-        <input id="calendarUrl" placeholder="https://script.google.com/macros/s/…/exec?key=…" autocomplete="off">
-        <button type="submit">Save</button>
-      </form>
-      <div class="help">
-        One-time setup, about 3 minutes:
-        <ol>
-          <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> and create a new project.</li>
-          <li>Delete what's there and paste in <a href="https://github.com/cesardinza2002-hash/nova-vs-2/blob/main/apps-script/Code.gs" target="_blank" rel="noopener">this code</a>. Then ⚙ Project Settings → Script properties → add <code>NOVA_CALENDAR_KEY</code> with a password (letters and numbers).</li>
-          <li>Deploy → New deployment → Web app. Execute as: Me. Who has access: Anyone.</li>
-          <li>Copy the web app link, add <code>?key=</code> and your password to the end, and paste it above.</li>
-        </ol>
-        <p><b>See who your unread emails are from (optional).</b> In Script properties, change <code>NOVA_CALENDAR_KEY</code> to a brand-new password, then add <code>NOVA_SHOW_EMAIL</code> with the value <code>yes</code>. Paste in the latest code, then Deploy → Manage deployments → pencil → New version → Deploy. Update the password in the link above. Anyone with that link could read those senders, subjects and first lines, so keep it private.</p>
+      <section aria-labelledby="notes-h">
+        <h2 id="notes-h" tabindex="-1">Notes</h2>
+        <p class="muted">Write here, read in the Notes app on your glasses.</p>
+        <ul id="notes"></ul>
+        <form id="noteForm" class="stack">
+          <div class="field">
+            <label for="noteTitle">Title</label>
+            <input id="noteTitle" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="noteBody">Note</label>
+            <textarea id="noteBody"></textarea>
+          </div>
+          <div class="row">
+            <button type="submit" id="noteSave">Save note</button>
+            <button type="button" class="quiet" id="noteCancel" hidden>Cancel</button>
+          </div>
+        </form>
+        <p class="say" id="noteSay" role="status"></p>
+      </section>
+
+      <section id="app-briefing"></section>
+    </div>
+
+    <!-- ==================== Apps ==================== -->
+    <div class="panel" id="p-apps" role="tabpanel" aria-labelledby="t-apps" hidden>
+      <div class="lead">
+        <h1 tabindex="-1">Apps</h1>
+        <p class="muted">Options and saved things for the apps on your glasses.</p>
       </div>
-    </section>
 
-    <details>
-      <summary class="muted">Troubleshooting (send a screenshot of this if something on the glasses doesn't work)</summary>
-      <pre id="debugLog" style="white-space:pre-wrap;font-size:12px;color:#a9bab2;margin:8px 0 0"></pre>
-    </details>
+      <section class="notice" id="needServer" hidden>
+        <p>Ask, Record and Translate need your NOVA server first.</p>
+        <button type="button" data-setup="server">Set it up</button>
+      </section>
 
-    <section aria-labelledby="ctl-h">
-      <h2 id="ctl-h">On the glasses</h2>
-      <p class="muted">Home shows your apps. Swipe to move, tap to open. Inside an app, double-tap to go back; hold to jump to Home. Double-tap on Home leaves NOVA.</p>
-    </section>
+      <section id="app-ask"></section>
+      <section id="app-record"></section>
+      <section id="app-translate"></section>
+
+      <section aria-labelledby="music-h">
+        <h2 id="music-h">Music</h2>
+        <p id="musicNow" class="muted" role="status"></p>
+        <button type="button" class="quiet" data-setup="spotify" id="musicSetup">Connect Spotify</button>
+      </section>
+
+      <section aria-labelledby="places-h" id="placesCard">
+        <h2 id="places-h" tabindex="-1">Maps: your places</h2>
+        <p class="muted">Save the places you go to, then open Maps on your glasses and tap one.</p>
+        <ul id="places"></ul>
+        <form id="placeForm" class="stack">
+          <div class="field">
+            <label for="placeName">Name</label>
+            <input id="placeName" placeholder="Home" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="placeAddress">Address</label>
+            <input id="placeAddress" autocomplete="off" aria-describedby="placeHint">
+            <small id="placeHint">Street and number with the city, or the name of a well-known place.</small>
+          </div>
+          <button type="submit">Find address</button>
+        </form>
+        <p class="say" id="placeStatus" role="status"></p>
+        <ul id="placeFound"></ul>
+        <p class="muted">Your places stay on this phone. To find an address or a route, NOVA sends the address and where you are to free OpenStreetMap services. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.</p>
+      </section>
+    </div>
+
+    <!-- ==================== Setup ==================== -->
+    <div class="panel" id="p-setup" role="tabpanel" aria-labelledby="t-setup" hidden>
+      <div class="lead app-only">
+        <h1 tabindex="-1">Setup</h1>
+        <p id="readyText" role="status"></p>
+        <div class="steps5" id="readyBar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+
+      <section class="items" aria-label="Setup list">
+        <details class="item app-only" id="s-server">
+          <summary>
+            <svg class="mark" aria-hidden="true"><use class="m-none" href="#i-none"/><use class="m-wait" href="#i-wait"/><use class="m-ok" href="#i-ok"/><use class="m-warn" href="#i-warn"/></svg>
+            <span><h2>NOVA server</h2><span class="state">Not set up</span></span>
+            <svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg>
+          </summary>
+          <div class="body">
+            <p>This is a small helper of your own on the internet. Ask, Record and Translate use it to understand speech and write answers. It takes about 10 minutes, once, and is easiest on a computer.</p>
+            <ol>
+              <li>Make a free <b>Cloudflare</b> account at <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">dash.cloudflare.com/sign-up</a>.</li>
+              <li>Sign in at <a href="https://platform.claude.com" target="_blank" rel="noopener">platform.claude.com</a> (this is Anthropic, separate from the Claude chat app). Under <b>Billing</b>, add a small amount, such as $5, and leave auto-reload off. Under <b>API keys</b>, create a key named <code>nova</code> and copy it.</li>
+              <li>Make up a <b>NOVA password</b>: 20 or more characters, only letters and numbers. Keep it somewhere safe.</li>
+              <li>Open the <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/cesardinza2002-hash/nova-vs-2/tree/main/server" target="_blank" rel="noopener">Deploy to Cloudflare page</a>. Sign in, connect GitHub when it asks, and keep the suggested names.
+                <button type="button" class="quiet" data-copy="https://deploy.workers.cloudflare.com/?url=https://github.com/cesardinza2002-hash/nova-vs-2/tree/main/server">Copy the link</button></li>
+              <li>It asks for two secrets. Delete any example text and paste your password in <code>NOVA_TOKEN</code> and your Anthropic key in <code>ANTHROPIC_API_KEY</code>. Tap <b>Create and deploy</b> and wait a few minutes.</li>
+              <li>Copy the address it shows. Type it below with your NOVA password from step 3, and tap <b>Save and test</b>.</li>
+            </ol>
+            <div class="warnbox">Never put your Anthropic key (it starts with <code>sk-</code>) in NOVA. It belongs only in Cloudflare.</div>
+            <p class="muted">More help, costs and how to turn it off: <a href="https://github.com/cesardinza2002-hash/nova-vs-2/tree/main/server" target="_blank" rel="noopener">NOVA server guide</a></p>
+            <form novalidate id="serverForm" class="stack">
+              <div class="field">
+                <label for="serverUrl">Server address</label>
+                <input id="serverUrl" type="url" inputmode="url" placeholder="https://nova-server.your-name.workers.dev" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="serverToken">NOVA password</label>
+                <input id="serverToken" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+              </div>
+              <div class="row">
+                <button type="submit">Save and test</button>
+                <button type="button" class="quiet" data-reveal="serverToken">Show password</button>
+                <button type="button" class="danger" id="serverForget" hidden>Remove</button>
+              </div>
+            </form>
+            <p class="say" id="serverSay" role="status"></p>
+          </div>
+        </details>
+
+        <details class="item app-only" id="s-calendar">
+          <summary>
+            <svg class="mark" aria-hidden="true"><use class="m-none" href="#i-none"/><use class="m-wait" href="#i-wait"/><use class="m-ok" href="#i-ok"/><use class="m-warn" href="#i-warn"/></svg>
+            <span><h2>Calendar and email</h2><span class="state">Not set up</span></span>
+            <svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg>
+          </summary>
+          <div class="body">
+            <p>Shows your Google Calendar and how many unread emails you have. A small script in your own Google account sends them to NOVA. It takes about 5 minutes and is easiest on a computer.</p>
+            <ol>
+              <li>Open <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> with your Google account and tap <b>New project</b>.</li>
+              <li>Delete the text you see there. Paste in all of <a href="https://github.com/cesardinza2002-hash/nova-vs-2/blob/main/apps-script/Code.gs" target="_blank" rel="noopener">this code</a> and save. You do not need to change anything in it.
+                <button type="button" class="quiet" data-copy="https://github.com/cesardinza2002-hash/nova-vs-2/blob/main/apps-script/Code.gs">Copy the link to the code</button></li>
+              <li>Open <b>Project Settings</b> (the gear on the left). At the bottom, under <b>Script properties</b>, add one. Property: <code>NOVA_CALENDAR_KEY</code>. Value: a new, long password you make up, with only letters and numbers. Save it.</li>
+              <li>Tap <b>Deploy</b>, then <b>New deployment</b>. Next to “Select type”, tap the gear and choose <b>Web app</b>. Set “Execute as” to <b>Me</b> and “Who has access” to <b>Anyone</b>. Tap <b>Deploy</b>.</li>
+              <li>Google asks for permission. If it says the app is not verified, tap <b>Advanced</b>, then <b>Go to</b> your project. The “app” is your own script.</li>
+              <li>Copy the <b>Web app</b> link. Paste it below, type the password from step 3, and tap <b>Save and test</b>.</li>
+            </ol>
+            <form novalidate id="calForm" class="stack">
+              <div class="field">
+                <label for="calendarUrl">Web app link</label>
+                <input id="calendarUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="calendarKey">Calendar password</label>
+                <input id="calendarKey" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+              </div>
+              <div class="row">
+                <button type="submit">Save and test</button>
+                <button type="button" class="quiet" data-reveal="calendarKey">Show password</button>
+                <button type="button" class="danger" id="calForget" hidden>Remove</button>
+              </div>
+            </form>
+            <p class="say" id="calSay" role="status"></p>
+            <p class="muted">“Anyone” means anyone who has both the link and the password. Keep them private.</p>
+            <details class="more">
+              <summary>Optional: see who emailed you</summary>
+              <p>Without this, NOVA shows only the number of unread emails. With it, the Alerts app also shows who wrote, the subject and the first lines.</p>
+              <ol>
+                <li>In your script, open <b>Project Settings</b>, then <b>Script properties</b>.</li>
+                <li>If your calendar password was ever shared or put online, change <code>NOVA_CALENDAR_KEY</code> to a new one first, and type the new one above.</li>
+                <li>Add another property. Property: <code>NOVA_SHOW_EMAIL</code>. Value: <code>yes</code>. Save.</li>
+                <li>Tap <b>Save and test</b> above. If senders still do not show, your script is an older one: paste in the code again, then <b>Deploy</b>, <b>Manage deployments</b>, the pencil, Version: <b>New version</b>, <b>Deploy</b>. The link stays the same.</li>
+              </ol>
+              <p class="muted">To turn it off again, delete the <code>NOVA_SHOW_EMAIL</code> property.</p>
+            </details>
+          </div>
+        </details>
+
+        <details class="item" id="s-spotify">
+          <summary>
+            <svg class="mark" aria-hidden="true"><use class="m-none" href="#i-none"/><use class="m-wait" href="#i-wait"/><use class="m-ok" href="#i-ok"/><use class="m-warn" href="#i-warn"/></svg>
+            <span><h2>Spotify</h2><span class="state">Not set up</span></span>
+            <svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg>
+          </summary>
+          <div class="body">
+            <div id="handoff" hidden>
+              <h3>You are signed in. One step left.</h3>
+              <ol style="margin:.75rem 0">
+                <li>Tap <b>Copy code</b>.</li>
+                <li>Open NOVA in the Even app and go to <b>Setup</b>, then <b>Spotify</b>.</li>
+                <li>Paste it under “Paste your connect code” and tap <b>Use code</b>.</li>
+              </ol>
+              <label for="handoffCode">Your connect code. Keep it private, and use it only once.</label>
+              <textarea id="handoffCode" readonly style="margin:.4rem 0 .6rem"></textarea>
+              <button type="button" id="handoffCopy">Copy code</button>
+              <p class="say" id="handoffSay" role="status" style="margin-top:.5rem"></p>
+            </div>
+            <div id="spotifySteps" class="body" style="padding:0">
+              <p>Shows what is playing and lets you pause and skip from your glasses. It needs Spotify Premium, and about 5 minutes the first time.</p>
+              <ol>
+                <li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> and log in with your Spotify account.</li>
+                <li>Tap <b>Create app</b>. Name: <code>NOVA</code>. Description: <code>my glasses</code>.</li>
+                <li>Under <b>Redirect URIs</b>, paste this exactly and tap <b>Add</b>:
+                  <code class="value" id="redirectUri"></code>
+                  <button type="button" class="quiet" id="redirectCopy">Copy</button></li>
+                <li>Tick <b>Web API</b>, accept the terms and tap <b>Save</b>.</li>
+                <li id="stepId">Copy the <b>Client ID</b> from that page, paste it below and tap <b>Connect Spotify</b>.</li>
+                <li id="stepBrowser">Open this address in Safari or Chrome (not in the Even app), connect Spotify there with the <b>Client ID</b> from that page, and copy the code it gives you:
+                  <code class="value" id="webApp"></code>
+                  <button type="button" class="quiet" id="webAppCopy">Copy</button></li>
+              </ol>
+            </div>
+            <form id="spotifyForm" class="stack">
+              <div class="field">
+                <label for="spotifyClientId">Spotify Client ID</label>
+                <input id="spotifyClientId" placeholder="32 letters and numbers" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+              </div>
+              <button type="submit">Connect Spotify</button>
+            </form>
+            <form id="codeForm" class="stack">
+              <div class="field">
+                <label for="connectCode">Paste your connect code</label>
+                <input id="connectCode" placeholder="NOVA1.…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="codeHint">
+                <small id="codeHint"></small>
+              </div>
+              <button type="submit" class="quiet">Use code</button>
+            </form>
+            <p class="say" id="musicStatus" role="status"></p>
+            <button type="button" class="danger" id="spotifyDisconnect" hidden>Disconnect Spotify</button>
+          </div>
+        </details>
+
+        <details class="item app-only" id="s-places">
+          <summary>
+            <svg class="mark" aria-hidden="true"><use class="m-none" href="#i-none"/><use class="m-wait" href="#i-wait"/><use class="m-ok" href="#i-ok"/><use class="m-warn" href="#i-warn"/></svg>
+            <span><h2>Places</h2><span class="state">Not set up</span></span>
+            <svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg>
+          </summary>
+          <div class="body">
+            <p>Maps on your glasses guides you to places you saved here.</p>
+            <ol>
+              <li>Tap <b>Add places</b>.</li>
+              <li>Type a name, like Home, and its address. Tap <b>Find address</b>.</li>
+              <li>Tap <b>Save</b> next to the right one.</li>
+            </ol>
+            <button type="button" id="goPlaces">Add places</button>
+          </div>
+        </details>
+
+        <details class="item app-only" id="s-location">
+          <summary>
+            <svg class="mark" aria-hidden="true"><use class="m-none" href="#i-none"/><use class="m-wait" href="#i-wait"/><use class="m-ok" href="#i-ok"/><use class="m-warn" href="#i-warn"/></svg>
+            <span><h2>Location permission</h2><span class="state">Not checked yet</span></span>
+            <svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg>
+          </summary>
+          <div class="body">
+            <p>Used for your local weather and for Maps. Without it, NOVA shows the weather for Tampa and Maps cannot guide you.</p>
+            <ol>
+              <li>Tap <b>Check location</b>. If your phone asks, choose <b>Allow while using the app</b>.</li>
+              <li>If it still does not work, open your phone’s <b>Settings</b>, find the <b>Even Realities</b> app, tap <b>Location</b> and allow it.</li>
+              <li>Come back here and tap <b>Check location</b> again.</li>
+            </ol>
+            <button type="button" id="locationCheck">Check location</button>
+            <p class="say" id="locationSay" role="status"></p>
+          </div>
+        </details>
+      </section>
+
+      <section class="app-only" aria-labelledby="backup-h">
+        <h2 id="backup-h">Move or back up NOVA</h2>
+        <p class="muted">The version you open with the QR code and the installed version keep separate settings. Copy in one, paste in the other.</p>
+        <div class="warnbox">The copied text contains your <b>passwords</b>. Paste it only into NOVA. Do not send it to anyone or keep it in a chat.</div>
+        <label class="check" id="moveSpotifyRow" hidden>
+          <input type="checkbox" id="moveSpotify">
+          <span>Move my Spotify sign-in too. Only one copy of NOVA can be signed in, so this one will be <b>signed out</b> of Spotify.</span>
+        </label>
+        <button type="button" id="backupCopy">Copy my settings</button>
+        <p class="say" id="backupSay" role="status"></p>
+        <textarea id="backupText" readonly aria-label="Your settings, to copy by hand" hidden></textarea>
+        <form id="restoreForm" class="stack">
+          <div class="field">
+            <label for="restoreText">Paste settings</label>
+            <textarea id="restoreText" placeholder="NOVA-SETTINGS…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="min-height:4.5rem"></textarea>
+          </div>
+          <button type="submit" class="quiet">Check what I pasted</button>
+        </form>
+        <div id="restoreAsk" class="body" style="padding:0" hidden>
+          <div class="warnbox"><p id="restoreFound"></p></div>
+          <div class="row">
+            <button type="button" id="restoreYes">Replace my settings</button>
+            <button type="button" class="quiet" id="restoreNo">Cancel</button>
+          </div>
+        </div>
+        <p class="say" id="restoreSay" role="status"></p>
+        <p class="muted">Not included: your Ask chats, your recordings, and your Translate and Briefing choices.</p>
+      </section>
+
+      <section class="app-only" aria-labelledby="ctl-h">
+        <h2 id="ctl-h">Using the glasses</h2>
+        <ul class="keys">
+          <li><span><b>Swipe</b></span><span>Move between apps</span></li>
+          <li><span><b>Tap</b></span><span>Open or choose</span></li>
+          <li><span><b>Double-tap</b></span><span>Go back. On Home: leave NOVA</span></li>
+          <li><span><b>Hold</b></span><span>Jump to Home from anywhere</span></li>
+        </ul>
+      </section>
+
+      <section class="app-only">
+        <details>
+          <summary><span><h2>Troubleshooting</h2><span class="muted" id="build"></span></span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <p class="muted" style="margin:.5rem 0 .75rem">If something does not work, try it once on the glasses, then copy this and send it to whoever helps you. Passwords and sign-ins are left out.</p>
+          <button type="button" class="quiet" id="debugCopy">Copy report</button>
+          <p class="say" id="debugSay" role="status" style="margin-top:.5rem"></p>
+          <pre id="debugLog" style="margin-top:.75rem"></pre>
+        </details>
+      </section>
+    </div>
   </main>
+
+  <div id="undo" role="status" hidden><span></span><button type="button">Undo</button></div>
+
+  <nav aria-label="NOVA screens">
+    <div role="tablist" style="display:contents">
+      <button type="button" role="tab" id="t-today" aria-controls="p-today"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5v3M17 3.5v3M4 9.5h16M6 5h12a2 2 0 0 1 2 2v11.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/><path d="m8.8 14.8 2.2 2.2 4.2-4.4"/></svg>Today</button>
+      <button type="button" role="tab" id="t-apps" aria-controls="p-apps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5h1.2M20.3 9.5h1.2M10.3 10.5q1.7-1.3 3.4 0"/><rect x="3.5" y="7.5" width="7" height="7.5" rx="3"/><rect x="13.5" y="7.5" width="7" height="7.5" rx="3"/><path d="M6 10.5h2M6 12.3h1.2M16 10.5h2" stroke-width="1.3"/></svg>Apps</button>
+      <button type="button" role="tab" id="t-setup" aria-controls="p-setup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8.5M17.5 7H20M4 17h2.5M11.5 17H20"/><circle cx="15" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/></svg>Setup<span class="dot" id="setupDot" hidden></span><span class="sr" id="setupDotText"></span></button>
+    </div>
+  </nav>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

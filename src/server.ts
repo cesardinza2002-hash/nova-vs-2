@@ -8,6 +8,11 @@ export type Action =
   | { type: 'navigate'; place: string };
 export type Analysis = { title: string; summary: string; notes: string[]; reminders: { text: string; at?: string }[]; flashcards: { q: string; a: string }[] };
 
+// code is the server's own word for the problem, such as 'daily_limit' (no use retrying until tomorrow).
+export class ServerError extends Error {
+  constructor(message: string, readonly code: string, readonly status: number) { super(message); }
+}
+
 export const serverReady = (s: Settings) => !!(s.serverUrl && s.serverToken);
 
 async function call(s: Settings, path: string, body?: unknown, ms = 30000): Promise<any> {
@@ -23,7 +28,7 @@ async function call(s: Settings, path: string, body?: unknown, ms = 30000): Prom
       signal: stop.signal,
     });
     const j = await r.json().catch(() => null);
-    if (!r.ok) throw new Error(j?.error?.message ?? `The NOVA server answered ${r.status}.`);
+    if (!r.ok) throw new ServerError(j?.error?.message ?? `The NOVA server answered ${r.status}.`, j?.error?.code ?? '', r.status);
     return j;
   } catch (e) {
     if (stop.signal.aborted) throw new Error('The NOVA server took too long.');
@@ -42,4 +47,4 @@ export const ask = (s: Settings, messages: { role: 'user' | 'assistant'; content
   call(s, '/ask', { messages, context, now: localNow(), timezone: timezone() }, 60000);
 export const translate = (s: Settings, text: string, to: string): Promise<{ translation: string; from?: string }> => call(s, '/translate', { text, to });
 export const suggest = (s: Settings, transcript: string, about?: string): Promise<{ suggestions: string[] }> => call(s, '/suggest', { transcript, about });
-export const analyze = (s: Settings, transcript: string, startedAt: string): Promise<Analysis> => call(s, '/analyze', { transcript, startedAt, timezone: timezone() }, 180000);
+export const analyze = (s: Settings, transcript: string, startedAt: string): Promise<Analysis> => call(s, '/analyze', { transcript, startedAt, timezone: timezone() }, 250000);

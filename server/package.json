@@ -1,0 +1,32 @@
+{
+  "name": "nova-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc",
+    "test": "vitest run test/unit.test.ts",
+    "test:http": "vitest run test/http.test.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "NOVA_TOKEN": {
+        "description": "Your NOVA password. Make up a long one, **20 characters or more**, letters and numbers only. You will type the same one into the NOVA app."
+      },
+      "ANTHROPIC_API_KEY": {
+        "description": "Your Anthropic key, starting with `sk-ant-`. Create one at [platform.claude.com](https://platform.claude.com/settings/keys)."
+      }
+    }
+  }
+}
