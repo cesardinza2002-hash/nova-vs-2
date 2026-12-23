@@ -2,9 +2,9 @@ import { waitForEvenAppBridge, OsEventTypeList, AppLocationAccuracy, StartUpPage
 import type { EvenAppBridge } from '@evenrealities/even_hub_sdk';
 import { DEFAULT_SETTINGS, newId, agendaError, getAgenda, getWeather, sampleAgenda } from './data';
 import type { Agenda, Reminder, Settings, Weather } from './data';
-import { homePage, statusText, calendarPage, todoPage, soonPage, weatherPage, alertsPage, clockText, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, controlsFor, BIG_ART } from './glasses';
+import { homePage, statusText, calendarPage, todoPage, soonPage, weatherPage, alertsPage, alertLines, DAYS, clockText, ID, notesItems, notesPage, notePage, reminderPopup, whenText, musicPage, playerText, controlsFor, BIG_ART } from './glasses';
 import type { NotesItem, MusicState } from './glasses';
-import { APPS, ROWS, TILES, labelRow, tileBytes, tileState } from './grid';
+import { APPS, ROWS, TILES, labelRow, tileBytes, tileKey, hasSelected } from './grid';
 import type { AppId } from './grid';
 import { useAuth, startLogin, finishLogin, nowPlaying, estimate, isSlowedDown, control, coverBytes, spotifyError, REDIRECT } from './spotify';
 import type { Control } from './spotify';
@@ -75,8 +75,11 @@ async function pump() {
 
 // What the glasses currently show on Home, so only the parts that changed are sent.
 let sentText: Record<number, string> = {};
-let sentTiles: (number | null)[] = [null, null, null, null];
+let sentTiles: (string | null)[] = [null, null, null, null];
 let slowImages = false; // set when pictures take too long: then only the [name] marks the highlight
+
+// Calendar shows today's date and Alerts its count, right on the icons.
+const liveIcons = () => ({ date: new Date().getDate(), weekday: DAYS[new Date().getDay()], badge: alertLines(state.agenda, state.settings.reminders).length });
 
 const homeStatus = () => statusText(new Date(), state.weather, state.agenda.unread);
 
@@ -93,13 +96,14 @@ async function updateHome() {
   }
   const sel = slowImages ? -1 : state.selected;
   // The tile that gets the new highlight goes first.
-  const order = TILES.map((_, i) => i).sort((a, b) => tileState(b, sel) - tileState(a, sel));
+  const live = liveIcons();
+  const order = TILES.map((_, i) => i).sort((a, b) => +hasSelected(b, sel) - +hasSelected(a, sel));
   for (const i of order) {
-    const want = tileState(i, sel);
+    const want = tileKey(i, sel, live);
     if (sentTiles[i] === want) continue;
     if (pending || homeChanged) return; // something newer to show first; the rest follows
     const first = sentTiles[i] === null;
-    const imageData = await tileBytes(i, sel);
+    const imageData = await tileBytes(i, sel, live);
     const t0 = performance.now();
     const r = await bridge.updateImageRawData({ containerID: ID.tiles + i, containerName: `tile${i}`, imageData } as never);
     const ms = Math.round(performance.now() - t0);

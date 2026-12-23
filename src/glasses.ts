@@ -17,7 +17,7 @@ export const ID = { status: 1, input: 2, labels: 3, tiles: 10, page: 20, notesLi
 
 export type MusicState = { connected: boolean; np: NowPlaying | null; error: string };
 
-const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+export const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const two = (n: number) => String(n).padStart(2, '0');
 
@@ -89,19 +89,22 @@ export function weatherPage(w: Weather | null) {
   return textPage(['WEATHER', '', `Now   ${w.tempF}°F ${w.label}`, '', day('Today', w.today), day('Tomorrow', w.tomorrow), '', 'Double-tap: Home'].join('\n'));
 }
 
-export function alertsPage(agenda: Agenda, reminders: Reminder[], now = new Date()) {
-  const w = inner(W) - 12;
-  const today = whenText;
-  const lines: string[] = [];
-  for (const r of reminders.filter(r => !r.done && r.at).sort((a, b) => a.at.localeCompare(b.at))) {
-    if (new Date(r.at) <= now) lines.push(`● REMINDER DUE  ${today(r.at, now)}  ${r.text}`);
-  }
+export function alertLines(agenda: Agenda, reminders: Reminder[], now = new Date()): string[] {
+  const lines = reminders
+    .filter(r => !r.done && r.at && new Date(r.at) <= now)
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .map(r => `● REMINDER DUE  ${whenText(r.at, now)}  ${r.text}`);
   const hhmm = `${two(now.getHours())}:${two(now.getMinutes())}`;
   const next = agenda.connected ? agenda.today.find(e => /^\d\d:\d\d$/.test(e.time) && e.time >= hhmm) : undefined;
   if (next) lines.push(`● NEXT EVENT  ${next.time}  ${next.title}`);
   if (agenda.unread) lines.push(`● EMAIL  ${agenda.unread} unread`);
+  return lines;
+}
+
+export function alertsPage(agenda: Agenda, reminders: Reminder[]) {
+  const lines = alertLines(agenda, reminders);
   if (!lines.length) lines.push('Nothing needs you right now.');
-  return textPage(['ALERTS', '', ...lines.map(l => pxTruncate(l, w)), '', 'Double-tap: Home'].join('\n'));
+  return textPage(['ALERTS', '', ...lines.map(l => pxTruncate(l, inner(W) - 12)), '', 'Double-tap: Home'].join('\n'));
 }
 
 // ---------- Notes ----------
