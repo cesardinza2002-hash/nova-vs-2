@@ -30,6 +30,10 @@ export const LIMITS = {
   fastTimeoutMs: 30_000,
   analyzeTimeoutMs: 240_000,
 
+  /** A reply still being made after this long starts early; see keepAlive in app.ts. Above the 30 s limits, so only /analyze does. */
+  quietMs: 35_000,
+  beatMs: 10_000,
+
   minTokenChars: 20,
 } as const;
 

@@ -36,6 +36,7 @@ const make: MakeApp = ctx => {
   let starting = false;      // waiting for the first sound
   let cancelled = false;     // ...and no longer wanted
   let level = 0;
+  let soundAt = 0;           // last time any sound data came
   let jobs: Job[] = [];
   let running = 0;
   let captions: Caption[] = []; // newest last
@@ -78,9 +79,10 @@ const make: MakeApp = ctx => {
           mic = { visit: v, l: await listen({
             onPhrase: p => { if (v === visit) add(p); },
             onEnd: why => { if (v === visit && want) stopWith(why); }, // switched off or lost
-            onLevel: n => { level = n; update(); },
-            pauseMs: 700, maxMs: 10_000,
+            onLevel: n => { level = n; soundAt = Date.now(); update(); },
+            pauseMs: 700, maxMs: 10_000, faint: true, lostS: 120, // a conversation has quiet stretches
           }) };
+          soundAt = Date.now();
         }
         catch (e) { if (!cancelled) stopWith(message(e)); }
         starting = false;
@@ -186,7 +188,7 @@ const make: MakeApp = ctx => {
     const busy = jobs.length > 0;
     const bars = Math.min(4, Math.ceil(level * 4));
     const state = switching && want ? 'Starting…'
-      : mic && want ? (busy ? '● Translating…' : `● Listening ${'■'.repeat(bars)}${'□'.repeat(4 - bars)}`)
+      : mic && want ? (busy ? '● Translating…' : Date.now() - soundAt > 15_000 ? '● No sound…' : `● Listening ${'■'.repeat(bars)}${'□'.repeat(4 - bars)}`)
       : busy ? 'Finishing…' : '││ Paused';
     const hint = `Tap: ${want ? 'pause' : 'start'}   Swipe: languages   Double-tap: Home`;
     const foot = Date.now() < noticeUntil ? notice : problem && c ? problem : hint;

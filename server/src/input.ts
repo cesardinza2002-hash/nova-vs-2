@@ -176,7 +176,7 @@ function parseTimezone(value: unknown): string | undefined {
     try {
       localTime(new Date(0), timezone);
     } catch {
-      throw badRequest('"timezone" is not a known time zone.');
+      return undefined; // a phone may know a zone this server doesn't; the app sends local times anyway
     }
   }
   return timezone;

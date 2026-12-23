@@ -15,7 +15,7 @@ export class ServerError extends Error {
 
 export const serverReady = (s: Settings) => !!(s.serverUrl && s.serverToken);
 
-async function call(s: Settings, path: string, body?: unknown, ms = 30000): Promise<any> {
+async function call(s: Settings, path: string, body?: unknown, ms = 35000): Promise<any> {
   if (!serverReady(s)) throw new Error('Set up the NOVA server on your phone first.');
   const stop = new AbortController();
   const t = setTimeout(() => stop.abort(), ms);
@@ -28,7 +28,10 @@ async function call(s: Settings, path: string, body?: unknown, ms = 30000): Prom
       signal: stop.signal,
     });
     const j = await r.json().catch(() => null);
-    if (!r.ok) throw new ServerError(j?.error?.message ?? `The NOVA server answered ${r.status}.`, j?.error?.code ?? '', r.status);
+    // A slow answer starts as 200 and may still end in an error, so look at both.
+    if (!r.ok || j?.error) throw new ServerError(j?.error?.message ?? `The NOVA server answered ${r.status}.`, j?.error?.code ?? '', r.status);
+    // Wi-Fi sign-in pages answer 200 to everything.
+    if (!j || typeof j !== 'object') throw new Error('Something else answered instead of the NOVA server. Does your Wi-Fi need a sign-in?');
     return j;
   } catch (e) {
     if (stop.signal.aborted) throw new Error('The NOVA server took too long.');

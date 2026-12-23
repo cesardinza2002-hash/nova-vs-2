@@ -96,10 +96,43 @@ async function route(request: Request, env: Env, deps: Deps): Promise<object> {
   return endpoint(request, env, deps);
 }
 
+/**
+ * Phones and networks may drop a request that stays silent for about a minute, and notes
+ * from a long lecture take longer. So a slow reply starts early, sends spaces (which JSON
+ * ignores) and ends with the real body. Its status is then already 200, even for an error.
+ */
+async function keepAlive(work: Promise<Response>): Promise<Response> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), LIMITS.quietMs); });
+  const quick = await Promise.race([work, slow]);
+  clearTimeout(timer);
+  if (quick) return quick;
+  const space = new TextEncoder().encode(" ");
+  let stop = () => {};
+  const body = new ReadableStream<Uint8Array>({
+    async start(out) {
+      out.enqueue(space);
+      const beat = setInterval(() => out.enqueue(space), LIMITS.beatMs);
+      stop = () => clearInterval(beat);
+      const text = await (await work).text(); // answer() never fails
+      stop();
+      out.enqueue(new TextEncoder().encode(text));
+      out.close();
+    },
+    cancel: () => stop(),
+  });
+  // no-transform: compressing would hold the spaces back.
+  return new Response(body, { headers: { ...BASE_HEADERS, "Content-Type": "application/json", "Cache-Control": "no-store, no-transform" } });
+}
+
 export async function handle(request: Request, env: Env, deps: Deps): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: { ...BASE_HEADERS, ...PREFLIGHT_HEADERS } });
   }
+  return keepAlive(answer(request, env, deps));
+}
+
+async function answer(request: Request, env: Env, deps: Deps): Promise<Response> {
   try {
     return Response.json(await route(request, env, deps), { headers: BASE_HEADERS });
   } catch (error) {

@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS, newId } from '../data';
 import { whenText } from '../glasses';
 import { ask, localNow, serverReady, transcribe } from '../server';
 import type { Action } from '../server';
-import { listen } from '../voice';
+import { listen, stopMic } from '../voice';
 import type { Listening } from '../voice';
 
 type Turn = { q: string; a: string; done: string[] }; // done: what NOVA did, like "To-do added: milk"
@@ -148,7 +148,8 @@ const make: MakeApp = ctx => {
     clearInterval(watch);
     const m = mic;
     mic = null;
-    m?.stop().catch(() => ctx.debug('microphone did not stop cleanly'));
+    // Still opening: don't wait for the first sound to turn it off.
+    (m ? m.stop() : view.k === 'opening' ? stopMic() : Promise.resolve()).catch(() => ctx.debug('microphone did not stop cleanly'));
   }
   function problem(e: unknown, action: string, again: () => void, heard = '') {
     let text = e instanceof Error && e.message ? e.message : typeof e === 'string' ? e : 'Something went wrong. Please try again.';
@@ -166,7 +167,7 @@ const make: MakeApp = ctx => {
     set({ k: 'opening' });
     try {
       const l = await listen({
-        pauseMs: 1200, maxMs: 30_000,
+        pauseMs: 1200, maxMs: 50_000, // the server takes 60 s
         onLevel(n) {
           soundAt = Date.now();
           if (n > 0.3) voiceAt = soundAt;

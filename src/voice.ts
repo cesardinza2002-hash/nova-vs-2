@@ -8,6 +8,8 @@ export type ListenOptions = {
   onLevel?(level: number): void;  // 0..1, a few times a second, for a simple meter. Stops coming if the microphone dies.
   pauseMs?: number;               // silence that ends a phrase (default 800)
   maxMs?: number;                 // longest phrase (default 15000)
+  faint?: boolean;                // also catch voices little louder than a noisy room; phrases then end less neatly among other voices
+  lostS?: number;                 // seconds without any sound data before giving up (default 20)
 };
 export type Listening = { stop(): Promise<void> }; // delivers the unfinished phrase, then closes the microphone
 
@@ -28,6 +30,7 @@ const KEEP_MIN = 50;
 const REOPEN_S = 3;          // no sound data at all for this long: ask for the microphone again...
 const GIVE_UP_S = 6;         // ...and then give up
 const LOST_S = 20;           // more patient once sound has arrived: glasses may send nothing while it is quiet
+const ASK_AGAIN_S = 15;      // meanwhile, ask again this often: Bluetooth may have dropped and come back
 
 const BLOCKED = 'The microphone is switched off on your phone.';
 
@@ -37,8 +40,10 @@ function join(blocks: Block[]): Uint8Array {
   return all;
 }
 
-const startLevel = (room: number) => Math.max(START_MIN, room * 4);   // louder than this starts a phrase
-const keepLevel = (room: number) => Math.max(KEEP_MIN, room * 2.5);   // and louder than this keeps it going
+// The noisier the room, the less a voice stands out: for faint voices ask for less, down to half.
+const less = (room: number, faint: boolean) => faint ? Math.min(1, Math.max(0.5, 1 - 0.5 * Math.log10(room / 40))) : 1;
+const startLevel = (room: number, faint: boolean) => Math.max(START_MIN, room * 4 * less(room, faint));  // louder than this starts a phrase
+const keepLevel = (room: number, faint: boolean) => Math.max(KEEP_MIN, room * 2.5 * less(room, faint));  // and louder than this keeps it going
 
 // Who spoke for most of these blocks.
 function speakerOf(blocks: Block[]): Role {
@@ -64,12 +69,14 @@ class Cutter {
   private peak = 0;                     // how loud this speaker is
   private meter = 0;
   private pause: number;
+  private faint: boolean;
   private max: number;
   private closed = false;
   private o: ListenOptions;
 
   constructor(o: ListenOptions) {
     this.o = o;
+    this.faint = !!o.faint;
     this.pause = Math.max(AFTER, Math.round((o.pauseMs ?? 800) / MS));
     this.max = Math.max(50, Math.round((o.maxMs ?? 15000) / MS));
   }
@@ -137,7 +144,7 @@ class Cutter {
     // (and so the difference) is only known after their first pause.
     const end = this.blocks.length;
     const first = this.lookBack(end, room);
-    const need = startLevel(room);
+    const need = startLevel(room, this.faint);
     const loud = this.blocks.slice(first).filter(b => b.level >= need).length;
     if (loud < ENOUGH) { if (end > HISTORY) this.blocks.shift(); return; }
     this.first = first;
@@ -150,7 +157,7 @@ class Cutter {
 
   // Where the speech that reaches up to block i began.
   private lookBack(i: number, room: number): number {
-    const need = startLevel(room);
+    const need = startLevel(room, this.faint);
     let first = i;
     for (let gap = 0; --i >= 0 && gap <= JOIN;) {
       if (this.blocks[i].level >= need) { first = i; gap = 0; } else gap++;
@@ -161,7 +168,7 @@ class Cutter {
   private during(room: number) {
     const now = this.blocks.length - 1;
     // Compared with the speaker too, so other voices further away do not keep a phrase open.
-    if (this.blocks[now].level >= Math.max(keepLevel(room), this.peak * 0.35)) this.last = now;
+    if (this.blocks[now].level >= Math.max(keepLevel(room, this.faint), this.peak * 0.35)) this.last = now;
     if (!this.continued) this.first = this.lookBack(this.first, room);
     if (now - this.last >= this.pause) this.finish();
     else if (now + 1 - this.start() >= this.max) this.split();
@@ -174,7 +181,7 @@ class Cutter {
     const said = this.blocks.slice(this.start(), end);
     // Judged again with what is known now: a new steady noise (a fan starting) looks like speech
     // until the room's level is learned.
-    const keep = keepLevel(Math.min(...this.room));
+    const keep = keepLevel(Math.min(...this.room), this.faint);
     const loud = said.filter(b => b.level >= keep).length;
     const length = this.last - this.first + 1;
     this.blocks = this.blocks.slice(end);
@@ -192,7 +199,7 @@ class Cutter {
     this.blocks = this.blocks.slice(cut + 1);
     this.last -= cut + 1;
     this.continued = true;
-    this.deliver(said, keepLevel(Math.min(...this.room)));
+    this.deliver(said, keepLevel(Math.min(...this.room), this.faint));
   }
 
   private deliver(said: Block[], keep: number) {
@@ -271,9 +278,9 @@ export async function listen(o: ListenOptions): Promise<Listening> {
     const timer = setInterval(() => {
       if (mic?.blocked()) { end(BLOCKED, false); return; }
       quiet++;
-      if (quiet === REOPEN_S) turnOn().catch(() => { /* gives up below */ });
+      if (quiet === REOPEN_S || quiet % ASK_AGAIN_S === 0) turnOn().catch(() => { /* gives up below */ });
       if (started && quiet >= 2) me.cutter.idle();
-      if (quiet >= (started ? LOST_S : GIVE_UP_S)) end('No sound is coming from the microphone. Put your glasses on and try again.');
+      if (quiet >= (started ? o.lostS ?? LOST_S : GIVE_UP_S)) end('No sound is coming from the microphone. Put your glasses on and try again.');
     }, 1000);
     active = me;
     turnOn().then(

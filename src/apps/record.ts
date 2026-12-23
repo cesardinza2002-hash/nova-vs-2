@@ -83,7 +83,8 @@ const make: MakeApp = ctx => {
   function noteText(l: Live): string {
     const lost = l.s.lost >= 1 ? `${about(l.s.lost)} lost` : '';
     const late = l.behind >= 20 || l.problem ? `catching up, ${about(l.behind)} behind` : '';
-    return pxTruncate([l.unsaved ? '! not saved' : '', late, lost].filter(Boolean).join(' · ') || ' ', 376);
+    const quiet = l.noSound() >= 15 ? `no sound for ${about(l.noSound())}` : '';
+    return pxTruncate([l.unsaved ? '! not saved' : '', quiet, late, lost].filter(Boolean).join(' · ') || ' ', 376);
   }
   function upperText(l: Live): string {
     const card = (head: string, body: string) => [head, ...wrap(body, CAPTION_W - 34)].slice(0, UPPER).map(t => `│ ${t}`).join('\n');

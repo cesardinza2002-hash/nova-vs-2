@@ -17,6 +17,7 @@ const SAVE_MS = 20_000;
 const SUGGEST_MS = 45_000;
 const SUGGEST_CHARS = 150;           // "enough new was said"
 const CARD_MS = 14_000;
+const LOST_S = 10 * 60;              // no sound data: a class can be quiet, or Bluetooth can drop for a while
 const LONGEST_S = 4 * 3600;          // a forgotten recording ends by itself
 export const CAPTION_LINES = 9;
 export const CAPTION_W = 556;
@@ -41,6 +42,7 @@ export function startLive(ctx: Ctx, shelf: Shelf, o: { changed(): void; tooLong(
     cardUntil: 0,
     alert: { head: '', body: '', until: 0 }, // trouble worth reading, shown for a moment in the card's place
     hearing: () => since > 0, // the microphone is really on
+    noSound: () => since ? (Date.now() - soundAt) / 1000 : 0, // seconds without any sound data
     begin, pause, resume, finish, giveUp, save, elapsed,
     turnIdea(dir: number) {
       if (live.ideas.length && Date.now() < live.cardUntil) live.idea = Math.min(live.ideas.length - 1, Math.max(0, live.idea + dir));
@@ -52,27 +54,33 @@ export function startLive(ctx: Ctx, shelf: Shelf, o: { changed(): void; tooLong(
   // ---------- microphone ----------
   // Pause, resume and leaving can come faster than the microphone answers: note what is wanted, then catch up.
   let want = false, mic: Listening | null = null, micWork: Promise<void> | null = null;
+  let opening = false, cancelled = false; // waiting for the first sound, and no longer wanted
+  let soundAt = 0;                        // last time any sound data came
   let doneMs = 0, since = 0;
   function elapsed() { return (doneMs + (since ? Date.now() - since : 0)) / 1000; }
   function endStretch() { if (since) { doneMs += Date.now() - since; since = 0; } }
   function setMic(on: boolean): Promise<void> {
     want = on;
     if (!on) endStretch();
+    if (!on && opening) { cancelled = true; stopMic().catch(() => { /* already off */ }); } // don't wait for the first sound
     return micWork ??= (async () => {
       await null;
       while (want !== !!mic) {
         if (want) {
           try {
             const base = doneMs, t0 = Date.now();
-            mic = await listen({ onPhrase: p => hear(p, base, t0), onEnd: ended, maxMs: 12_000 });
-            if (want) since = Date.now();
-          } catch (e) { want = false; live.paused = true; live.micProblem = say(e); }
+            opening = true;
+            cancelled = false;
+            mic = await listen({ onPhrase: p => hear(p, base, t0), onEnd: ended, onLevel: () => { soundAt = Date.now(); }, maxMs: 12_000, faint: true, lostS: LOST_S });
+            soundAt = Date.now();
+            if (want) since = soundAt;
+          } catch (e) { if (!cancelled) { want = false; live.paused = true; live.micProblem = say(e); } }
+          opening = false;
         } else {
           const m = mic!;
           mic = null;
           // Never wait for ever on glasses that are gone.
-          const ok = await Promise.race([m.stop().then(() => true, () => false), new Promise<boolean>(r => setTimeout(() => r(false), 5000))]);
-          if (!ok) stopMic().catch(() => { /* already off */ });
+          await Promise.race([m.stop().catch(() => { /* already off */ }), new Promise<void>(r => setTimeout(r, 5000))]);
         }
       }
     })().finally(() => { micWork = null; o.changed(); });
@@ -183,7 +191,7 @@ export function startLive(ctx: Ctx, shelf: Shelf, o: { changed(): void; tooLong(
           live.problem = why;
           if (fails === 1) ctx.debug('speech to text is failing, retrying');
           count();
-          if (fails === 3) alert('CAPTIONS ARE LATE', `${why} Still recording; it keeps trying.`);
+          if (fails % 4 === 3) alert('CAPTIONS ARE LATE', `${why} Still recording; it keeps trying.`);
           await nap(Math.min(15_000, 1000 * 2 ** fails));
         }
       }
