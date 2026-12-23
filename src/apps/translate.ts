@@ -2,7 +2,7 @@
 // memory while the app is open.
 import { swipeCatcher } from '../app';
 import type { MakeApp } from '../app';
-import { serverReady, transcribe } from '../server';
+import { ServerError, serverReady, transcribe } from '../server';
 import { listen, stopMic } from '../voice';
 import type { Listening, Phrase } from '../voice';
 import { pxTruncate } from '@evenrealities/pretext';
@@ -35,7 +35,6 @@ const make: MakeApp = ctx => {
   let switching = false;
   let starting = false;      // waiting for the first sound
   let cancelled = false;     // ...and no longer wanted
-  let silent = 0;            // seconds without a sign of life from the microphone
   let level = 0;
   let jobs: Job[] = [];
   let running = 0;
@@ -75,8 +74,14 @@ const make: MakeApp = ctx => {
         const v = visit;
         starting = true;
         cancelled = false;
-        silent = 0;
-        try { mic = { l: await listen({ onPhrase: p => { if (v === visit) add(p); }, onLevel: n => { level = n; silent = 0; update(); }, pauseMs: 700, maxMs: 10_000 }), visit: v }; }
+        try {
+          mic = { visit: v, l: await listen({
+            onPhrase: p => { if (v === visit) add(p); },
+            onEnd: why => { if (v === visit && want) stopWith(why); }, // switched off or lost
+            onLevel: n => { level = n; update(); },
+            pauseMs: 700, maxMs: 10_000,
+          }) };
+        }
         catch (e) { if (!cancelled) stopWith(message(e)); }
         starting = false;
       } else break;
@@ -135,8 +140,9 @@ const make: MakeApp = ctx => {
       if (v === visit) {
         say(message(e));
         // Trouble that doesn't go away: stop listening instead of losing every phrase.
-        // A daily limit ("It resets overnight.") cannot clear by itself soon, so it stops at once.
-        if (++fails >= 3 || /resets overnight/i.test(notice)) {
+        // A used-up daily limit or a wrong password won't clear by itself, so those stop at once.
+        const lasting = e instanceof ServerError && (e.status === 401 || ['daily_limit', 'speech_free_limit'].includes(e.code));
+        if (++fails >= 3 || lasting) {
           jobs = jobs.filter(x => x.state !== 'waiting');
           stopWith(notice);
         }
@@ -272,8 +278,6 @@ const make: MakeApp = ctx => {
       setPrefs({ mode: m[(m.indexOf(prefs.mode) + dir + m.length) % m.length] });
     },
     second() {
-      if (want && ctx.settings.micOff) stopWith('The microphone is switched off on your phone.');
-      else if (want && mic && ++silent >= 8) stopWith('The microphone stopped. Tap to start it again.');
       if (part + 1 < parts(newestLines()) && Date.now() - partAt >= PART_MS) { part++; partAt = Date.now(); }
       deliver(); // lets newer phrases pass one that is stuck
       update();
@@ -281,10 +285,10 @@ const make: MakeApp = ctx => {
     mountPhone(el) {
       const add = <K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, props: object = {}) =>
         parent.appendChild(Object.assign(document.createElement(tag), props));
+      el.replaceChildren(); // may be called again
       const choice = (parent: HTMLElement, id: string, label: string, options: [string, string][]) => {
-        add(parent, 'label', { htmlFor: id, className: 'muted', textContent: label });
+        add(parent, 'label', { htmlFor: id, textContent: label });
         const s = add(parent, 'select', { id });
-        s.style.cssText = 'min-height:44px;padding:0 12px;border-radius:10px;border:1px solid #33433b;background:#0b0e0d;color:#fff;font:inherit';
         for (const [value, textContent] of options) add(s, 'option', { value, textContent });
         return s;
       };
@@ -307,13 +311,13 @@ const make: MakeApp = ctx => {
       loadPrefs().then(showPrefs);
 
       const form = add(el, 'form', { className: 'stack' });
-      add(form, 'label', { htmlFor: 'translateText', className: 'muted', textContent: 'Translate something typed' });
+      add(form, 'label', { htmlFor: 'translateText', textContent: 'Translate something typed' });
       const typed = add(form, 'textarea', { id: 'translateText', placeholder: 'Type in any language', maxLength: 2000 });
       const to = choice(form, 'translateTo', 'Into', [['both', 'English ↔ Spanish'], ['en', 'English'], ['es', 'Spanish'], ...EXTRA]);
       const button = add(form, 'button', { type: 'submit', textContent: 'Translate' });
-      const result = add(el, 'p', { });
+      const result = add(el, 'p', { className: 'say' });
       result.setAttribute('role', 'status');
-      result.style.cssText = 'margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere';
+      result.style.cssText = 'white-space:pre-wrap';
       form.onsubmit = async e => {
         e.preventDefault();
         const v = typed.value.trim();

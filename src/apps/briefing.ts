@@ -175,15 +175,15 @@ const make: MakeApp = ctx => {
     mountPhone(el) {
       const add = <K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, props: object = {}) =>
         parent.appendChild(Object.assign(document.createElement(tag), props));
+      el.replaceChildren(); // may be called again
       el.setAttribute('aria-labelledby', 'briefing-h');
       add(el, 'h2', { id: 'briefing-h', textContent: 'Briefing' });
       add(el, 'p', { className: 'muted', textContent: 'Your day at a glance on your glasses. After 8 pm it starts with tomorrow. Choose what it includes:' });
+      const list = add(el, 'div');
       loadParts().then(() => {
         for (const k of Object.keys(PARTS) as Part[]) {
-          const label = add(el, 'label');
-          label.style.cssText = 'display:flex;align-items:center;gap:12px;min-height:44px';
+          const label = add(list, 'label', { className: 'check' });
           const tick = add(label, 'input', { type: 'checkbox', checked: on[k] });
-          tick.style.cssText = 'flex:none;width:22px;min-height:22px;height:22px;margin:0;accent-color:#5cf59b';
           add(label, 'span', { textContent: PARTS[k] });
           tick.onchange = () => {
             on[k] = tick.checked;
