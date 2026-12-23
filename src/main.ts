@@ -7,7 +7,7 @@ import type { AlertItem, NotesItem, MusicState } from './glasses';
 import { APPS, ROWS, TILES, labelRow, tileBytes, tileKey, hasSelected } from './grid';
 import type { AppId } from './grid';
 import type { Ctx, NovaApp } from './app';
-import { connectMic, onAudio, stopMic } from './voice';
+import { connectMic, isListening, onAudio, stopMic } from './voice';
 import makeAsk from './apps/ask';
 import makeRecord from './apps/record';
 import makeTranslate from './apps/translate';
@@ -192,21 +192,29 @@ async function sendArt(screen: Screen) {
 
 // ---------- apps in their own file ----------
 const showing = (id: ModuleId) => state.screen.kind === 'app' && state.screen.id === id;
+const unread = new Set<string>(); // saved, but could not be read: never write over these
 function ctxFor(id: ModuleId): Ctx {
   const key = (k: string) => `nova.${id}.${k}`;
   return {
     get settings() { return state.settings; },
     save: () => saveSettings(state.settings),
     async load(k, fallback) {
-      try {
-        const raw = bridge ? await bridge.getLocalStorage(key(k)) : localStorage.getItem(key(k));
-        return raw ? JSON.parse(raw) : fallback;
-      } catch { return fallback; }
+      for (let tries = 1; ; tries++) {
+        try {
+          const raw = bridge ? await bridge.getLocalStorage(key(k)) : localStorage.getItem(key(k));
+          unread.delete(key(k));
+          try { return raw ? JSON.parse(raw) : fallback; } catch { return fallback; } // damaged
+        } catch (err) {
+          if (tries === 3) { debug(`${id}: could not read ${k}: ${String(err)}`); unread.add(key(k)); return fallback; }
+          await new Promise(r => setTimeout(r, 400));
+        }
+      }
     },
     async store(k, value) {
+      if (unread.has(key(k))) throw new Error('not saved: the old data could not be read');
       const raw = value === undefined ? '' : JSON.stringify(value);
-      if (bridge) await bridge.setLocalStorage(key(k), raw);
-      else localStorage.setItem(key(k), raw);
+      if (!bridge) localStorage.setItem(key(k), raw);
+      else if (!await bridge.setLocalStorage(key(k), raw)) throw new Error('not saved');
     },
     data: () => ({ agenda: state.agenda, weather: state.weather }),
     redraw() { if (showing(id)) show(state.screen); },
@@ -418,7 +426,7 @@ function render(screen: Screen): object {
     case 'app': return modules[screen.id].page();
     case 'popup': {
       const r = settings.reminders.find(x => x.id === screen.id);
-      return r ? reminderPopup(r) : render(screen.back);
+      return r ? reminderPopup(r, isListening()) : render(screen.back);
     }
   }
 }

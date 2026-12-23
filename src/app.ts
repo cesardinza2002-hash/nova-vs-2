@@ -13,7 +13,7 @@ export type Page = {
 export type Ctx = {
   settings: Settings;                    // live object: change it, then call save()
   save(): Promise<void>;
-  // Separate storage for bigger things (chat history, recordings). JSON values.
+  // Separate storage for bigger things (chat history, recordings). JSON values. store() throws if it could not save.
   load<T>(key: string, fallback: T): Promise<T>;
   store(key: string, value: unknown): Promise<void>;
   data(): { agenda: Agenda; weather: Weather | null };

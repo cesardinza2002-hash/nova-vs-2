@@ -281,4 +281,5 @@ export async function listen(o: ListenOptions): Promise<Listening> {
       () => end('The microphone did not start. Check that Even may use it, then try again.'));
   });
 }
+export const isListening = () => !!active;
 export async function stopMic(): Promise<void> { await (active ? active.stop() : powerOff()); }

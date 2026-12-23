@@ -212,13 +212,13 @@ export function notePage(it: NotesItem) {
   };
 }
 
-export function reminderPopup(r: Reminder) {
+export function reminderPopup(r: Reminder, micOn = false) {
   return {
     containerTotalNum: 1,
     textObject: [{
       containerID: ID.reminder, containerName: 'reminder', xPosition: 48, yPosition: 54, width: W - 96, height: 180,
       borderWidth: 2, borderColor: 4, borderRadius: 10, paddingLength: 12,
-      content: `● REMINDER  ${whenText(r.at)}\n\n${r.text}\n\nTap: done   Double-tap: snooze 10 min`, isEventCapture: 1,
+      content: `● REMINDER  ${whenText(r.at)}\n\n${r.text}\n\nTap: done   Double-tap: snooze 10 min${micOn ? '\n● The microphone is on' : ''}`, isEventCapture: 1,
     }],
   };
 }
