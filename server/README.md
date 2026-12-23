@@ -159,6 +159,7 @@ Every request except `GET /health` needs `Authorization: Bearer <NOVA_TOKEN>`. A
 - `startedAt`: local `YYYY-MM-DDTHH:MM`, or a time ending in `Z` or an offset together with `timezone`. Without a known local start, no reminder gets a time.
 - `notes` is a list of strings, `reminders` is `[{text, at?}]`, `flashcards` is `[{q, a}]`. Any of them can be empty.
 - It can take from several seconds to a few minutes. Let the app wait up to 4 minutes, and keep the transcript until the notes arrive.
+- If it takes over 35 seconds, the reply starts early with status 200 and sends spaces until the notes are ready, because phones drop a connection that stays silent for a minute. Spaces are valid before JSON, but **an error can then arrive with status 200**: always look for `error` in the body.
 
 **Other time limits:** the server gives up after 30 seconds on everything else.
 

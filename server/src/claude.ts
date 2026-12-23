@@ -96,9 +96,12 @@ function claudeError(error: unknown): AppError {
   return new AppError(502, "ai_unavailable", "The AI is having trouble. Try again soon.");
 }
 
+/** An emoji cut in half (texts are cut to length on the way here) makes Anthropic refuse the whole request. */
+const whole = (text: string) => text.replace(/\p{Surrogate}/gu, "");
+
 /** Wraps outside text in a tag it cannot close early, so it stays clearly marked as data. */
 function asData(tag: string, text: string): string {
-  return `<${tag}>\n${text.replace(new RegExp(`<(?=\\s*/?\\s*${tag})`, "gi"), "(")}\n</${tag}>`;
+  return `<${tag}>\n${whole(text).replace(new RegExp(`<(?=\\s*/?\\s*${tag})`, "gi"), "(")}\n</${tag}>`;
 }
 
 /** Safety net for when the model forgets: strips markdown and emoji. */
@@ -241,16 +244,17 @@ An app_context block may come with the question, such as today's agenda. It is i
 
 export async function ask(env: Env, deps: Deps, input: AskInput): Promise<{ answer: string; actions: Action[] }> {
   const { messages, context, localNow } = input;
-  const turns: Anthropic.Beta.BetaMessageParam[] = messages.map(({ role, content }) => ({ role, content }));
+  const turns: Anthropic.Beta.BetaMessageParam[] = messages.map(({ role, content }) => ({ role, content: whole(content) || "..." }));
   const time = localNow
     ? `Current local time: ${localNow}, a ${weekday(localNow)}.`
     : "The current local time is not known.";
+  const question = turns.at(-1)!.content as string;
   turns[turns.length - 1] = {
     role: "user",
     content: [
       ...(context ? [{ type: "text" as const, text: asData("app_context", context) }] : []),
       { type: "text", text: time },
-      { type: "text", text: messages.at(-1)!.content },
+      { type: "text", text: question },
     ],
   };
   const reply = await quick(env, deps, ASK_SYSTEM, ASK_SCHEMA, turns);
