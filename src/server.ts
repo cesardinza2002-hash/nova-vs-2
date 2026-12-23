@@ -42,4 +42,4 @@ export const ask = (s: Settings, messages: { role: 'user' | 'assistant'; content
   call(s, '/ask', { messages, context, now: localNow(), timezone: timezone() }, 60000);
 export const translate = (s: Settings, text: string, to: string): Promise<{ translation: string; from?: string }> => call(s, '/translate', { text, to });
 export const suggest = (s: Settings, transcript: string, about?: string): Promise<{ suggestions: string[] }> => call(s, '/suggest', { transcript, about });
-export const analyze = (s: Settings, transcript: string, startedAt: string): Promise<Analysis> => call(s, '/analyze', { transcript, startedAt, timezone: timezone() }, 180000);
+export const analyze = (s: Settings, transcript: string, startedAt: string): Promise<Analysis> => call(s, '/analyze', { transcript, startedAt, timezone: timezone() }, 250000);
