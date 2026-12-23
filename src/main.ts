@@ -32,7 +32,7 @@ type Screen =
 const state = {
   screen: { kind: 'home' } as Screen,
   started: false,
-  settings: { ...DEFAULT_SETTINGS } as Settings,
+  settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)) as Settings,
   weather: null as Weather | null,
   agenda: sampleAgenda() as Agenda,
   music: { connected: false, np: null, error: '' } as MusicState,
@@ -43,17 +43,30 @@ const state = {
 let bridge: EvenAppBridge | null = null;
 
 // ---------- storage (Even app storage when available, browser storage otherwise) ----------
+const fresh = (): Settings => JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+let unreadable = false; // saved data exists but could not be read: never write over it
 async function loadSettings(): Promise<Settings> {
-  try {
-    const raw = bridge ? await bridge.getLocalStorage('nova.settings') : localStorage.getItem('nova.settings');
-    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-  } catch { /* first run */ }
-  return { ...DEFAULT_SETTINGS };
+  let raw: string | null = null;
+  for (let tries = 1; ; tries++) {
+    try { raw = bridge ? await bridge.getLocalStorage('nova.settings') : localStorage.getItem('nova.settings'); break; } catch (err) {
+      debug('reading saved data: ' + String(err));
+      if (tries === 3) { unreadable = true; return fresh(); }
+      await new Promise(r => setTimeout(r, 500));
+    }
+  }
+  if (!raw) return fresh();
+  try { return { ...fresh(), ...JSON.parse(raw) }; } catch {
+    // Damaged: keep a copy aside before starting over.
+    debug('saved data is damaged, starting over');
+    await bridge?.setLocalStorage('nova.settings.damaged', raw).catch(() => { /* nothing more to do */ });
+    return fresh();
+  }
 }
 async function saveSettings(s: Settings) {
+  if (unreadable) { debug('not saved: close and reopen NOVA'); return; }
   const raw = JSON.stringify(s);
-  if (bridge) await bridge.setLocalStorage('nova.settings', raw);
-  else localStorage.setItem('nova.settings', raw);
+  if (!bridge) { localStorage.setItem('nova.settings', raw); return; }
+  if (!await bridge.setLocalStorage('nova.settings', raw) && !await bridge.setLocalStorage('nova.settings', raw)) debug('saving failed');
 }
 
 // ---------- glasses rendering ----------

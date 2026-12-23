@@ -88,7 +88,7 @@ export async function getAgenda(calendarUrl: string): Promise<Agenda | null> {
         : 'Google sent a page, not calendar data. Make a new deployment as a Web app.';
       return null;
     }
-    if (j.error === 'wrong key') { agendaError = 'The password after key= does not match NOVA_CALENDAR_KEY in your script settings.'; return null; }
+    if (j.error === 'wrong key') { agendaError = 'The calendar password does not match NOVA_CALENDAR_KEY in your Google script.'; return null; }
     if (!Array.isArray(j.today)) { agendaError = 'The script is not the NOVA code. Paste it in, save, then New deployment.'; return null; }
     return {
       connected: true,
@@ -108,7 +108,7 @@ export function sampleAgenda(): Agenda {
     today: [
       { time: '10:00', title: 'Connect your calendar' },
       { time: '', title: 'on the phone screen of' },
-      { time: '', title: 'this app (Settings).' },
+      { time: '', title: 'NOVA, under Setup.' },
     ],
     tomorrow: '',
     unread: null,

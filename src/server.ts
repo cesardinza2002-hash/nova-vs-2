@@ -41,8 +41,6 @@ const pad = (n: number) => String(n).padStart(2, '0');
 export const localNow = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-// No password needed: tells whether the address is right and which keys the server has.
-export const health = (s: Settings): Promise<{ ok: true; features: { ask: boolean; transcribe: boolean } }> => call({ ...s, serverToken: s.serverToken || '-' }, '/health', undefined, 10000);
 export const checkServer = (s: Settings): Promise<{ ok: true }> => call(s, '/check', undefined, 10000);
 export const transcribe = (s: Settings, pcm: Uint8Array, lang?: 'en' | 'es'): Promise<{ text: string; language?: string }> => call(s, '/transcribe' + (lang ? `?lang=${lang}` : ''), pcm);
 export const ask = (s: Settings, messages: { role: 'user' | 'assistant'; content: string }[], context?: string): Promise<{ answer: string; actions: Action[] }> =>
